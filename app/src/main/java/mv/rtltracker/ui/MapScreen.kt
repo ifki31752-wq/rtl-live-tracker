@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import mv.rtltracker.core.Arrivals
@@ -57,7 +58,12 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
     val selectedStop = state.stops.firstOrNull { it.code == state.selectedStop }
 
     Box(Modifier.fillMaxSize()) {
-        TransitMap(state, visible, now, onBus = vm::selectBus, onStop = vm::selectStop, onMapTap = vm::clearSelection)
+        val stale = visible.filter { BusTracker.isStale(it, now) }.map(::busKey).toSet()
+        TransitMap(
+            state, visible, stale,
+            onBus = vm::selectBus, onStop = vm::selectStop, onMapTap = vm::clearSelection,
+            onUserMoved = vm::stopFollowing, onError = vm::showMessage,
+        )
 
         Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
             LazyRow(
@@ -76,11 +82,16 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
         Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Bottom) {
                 Text(
-                    "© OpenStreetMap contributors",
+                    "OpenFreeMap © OpenMapTiles · Data © OpenStreetMap contributors",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
+                SmallFloatingActionButton(
+                    onClick = vm::toggle3d,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.padding(end = 8.dp),
+                ) { Text(if (state.threeD) "2D" else "3D", fontWeight = FontWeight.Bold) }
                 SmallFloatingActionButton(onClick = locate, containerColor = MaterialTheme.colorScheme.primary) {
                     if (state.locating) {
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
@@ -116,9 +127,23 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
                                     }
                                 }
                             }
-                            TextButton(onClick = { onStopDetails(selectedStop.code) }) { Text("Stop details") }
+                            Row {
+                                TextButton(onClick = { onStopDetails(selectedStop.code) }) { Text("Stop details") }
+                                TextButton(onClick = { vm.toggleAlert(selectedStop.code) }) {
+                                    Text(if (state.alertStop == selectedStop.code) "Alert off" else "Alert me")
+                                }
+                            }
                         } else if (bus != null) {
                             BusCard(state, bus, now, vm::clearSelection)
+                            val context = LocalContext.current
+                            Row {
+                                TextButton(onClick = vm::toggleFollow) {
+                                    Text(if (state.following) "Stop following" else "Follow bus")
+                                }
+                                TextButton(onClick = {
+                                    share(context, "RTL bus ${bus.id}, last position received by my phone\n${mapLink(bus.position)}")
+                                }) { Text("Share position") }
+                            }
                         }
                     }
                 }

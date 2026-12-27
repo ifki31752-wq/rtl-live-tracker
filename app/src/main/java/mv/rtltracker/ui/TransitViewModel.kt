@@ -1,6 +1,7 @@
 package mv.rtltracker.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import mv.rtltracker.core.Alerts
 import mv.rtltracker.core.BusTracker
 import mv.rtltracker.core.EtaRow
 import mv.rtltracker.core.GeoPoint2
@@ -56,6 +58,17 @@ data class UiState(
     /** Increments when the map should move to the user or the selection. */
     val focus: MapFocus? = null,
     val message: String? = null,
+    val favouriteRoutes: Set<String> = emptySet(),
+    val favouriteStops: Set<String> = emptySet(),
+    val threeD: Boolean = true,
+    /** Keep the camera on the selected bus. */
+    val following: Boolean = false,
+    /** Stop to announce approaching buses for, while the app is open. */
+    val alertStop: String? = null,
+    val planFrom: String? = null,
+    val planTo: String? = null,
+    /** Increments when an alert fires, so the screen can vibrate once. */
+    val alertCount: Int = 0,
 ) {
     fun route(code: String) = routes.firstOrNull { it.code == code }
 
@@ -80,7 +93,16 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     private val tracker = BusTracker()
     private val refreshTick = MutableStateFlow(0)
 
-    private val _state = MutableStateFlow(UiState())
+    private val prefs = app.getSharedPreferences("rider", Context.MODE_PRIVATE)
+    private val announced = mutableSetOf<String>()
+
+    private val _state = MutableStateFlow(
+        UiState(
+            favouriteRoutes = prefs.getStringSet("routes", emptySet()).orEmpty().toSet(),
+            favouriteStops = prefs.getStringSet("stops", emptySet()).orEmpty().toSet(),
+            threeD = prefs.getBoolean("threeD", true),
+        ),
+    )
     val state = _state.asStateFlow()
 
     init {
@@ -117,7 +139,10 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         // Returning to the app: retry a failed first load, or renew yesterday's timetable.
         if (!_state.value.loadingRoutes && !_state.value.scheduleIsToday) loadRoutes()
         combine(
-            _state.map { s -> s.filter?.let { listOf(it) } ?: s.routes.map { it.code } }.distinctUntilChanged(),
+            _state.map { s ->
+                val alertRoutes = s.alertStop?.let { stop -> s.routesServing(stop).map { it.code } }.orEmpty()
+                (s.filter?.let { listOf(it) + alertRoutes } ?: s.routes.map { it.code }).distinct()
+            }.distinctUntilChanged(),
             refreshTick,
         ) { codes, _ -> codes }.collectLatest { codes ->
             if (codes.isEmpty()) return@collectLatest
@@ -166,6 +191,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                 liveError = error,
             )
         }
+        checkAlert()
     }
 
     suspend fun pollArrivals() {
@@ -192,22 +218,23 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setFilter(code: String?) =
-        _state.update { it.copy(filter = code, selectedBus = null, selectedStop = null, etaRoutes = emptySet()) }
+        _state.update { it.copy(filter = code, selectedBus = null, selectedStop = null, etaRoutes = emptySet(), following = false) }
 
     fun selectBus(bus: TrackedBus) = _state.update {
-        it.copy(selectedBus = busKey(bus), selectedStop = null, etaRoutes = setOf(bus.routeCode))
+        it.copy(selectedBus = busKey(bus), selectedStop = null, etaRoutes = setOf(bus.routeCode), following = false)
     }
 
     fun selectStop(code: String) = _state.update { s ->
         s.copy(
             selectedStop = code,
             selectedBus = null,
+            following = false,
             etaRoutes = s.routesServing(code).map { it.code }.toSet(),
         )
     }
 
     fun clearSelection() =
-        _state.update { it.copy(selectedBus = null, selectedStop = null, etaRoutes = emptySet()) }
+        _state.update { it.copy(selectedBus = null, selectedStop = null, etaRoutes = emptySet(), following = false) }
 
     fun watchArrivals(codes: Set<String>) = _state.update { it.copy(etaRoutes = codes) }
 
@@ -229,6 +256,12 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         route.stops.firstOrNull()?.let { focus(it.position) }
     }
 
+    fun showBusOnMap(bus: TrackedBus) {
+        _state.update { it.copy(filter = bus.routeCode) }
+        selectBus(bus)
+        focus(bus.position)
+    }
+
     private fun focus(position: GeoPoint2) =
         _state.update { it.copy(focus = MapFocus(System.nanoTime(), position)) }
 
@@ -247,6 +280,55 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
             if (position != null && moveMap) focus(position)
         }
     }
+
+    private fun checkAlert() {
+        val s = _state.value
+        val stop = s.stops.firstOrNull { it.code == s.alertStop } ?: return
+        val routes = s.routesServing(stop.code).map { it.code }.toSet()
+        val bus = s.buses.firstOrNull {
+            it.routeCode in routes && busKey(it) !in announced && Alerts.approaching(it, stop.position)
+        } ?: return
+        announced += busKey(bus)
+        val number = s.route(bus.routeCode)?.number.orEmpty()
+        _state.update {
+            it.copy(message = "$number bus ${bus.id} is near ${stop.name}", alertCount = it.alertCount + 1)
+        }
+    }
+
+    fun toggleAlert(stopCode: String) {
+        announced.clear()
+        val on = _state.value.alertStop != stopCode
+        _state.update {
+            it.copy(
+                alertStop = if (on) stopCode else null,
+                message = if (on) "Alert set. Keep the app open to receive it." else "Alert turned off.",
+            )
+        }
+        if (on) checkAlert()
+    }
+
+    fun toggleFavouriteRoute(code: String) {
+        _state.update { it.copy(favouriteRoutes = it.favouriteRoutes.toggle(code)) }
+        prefs.edit().putStringSet("routes", _state.value.favouriteRoutes).apply()
+    }
+
+    fun toggleFavouriteStop(code: String) {
+        _state.update { it.copy(favouriteStops = it.favouriteStops.toggle(code)) }
+        prefs.edit().putStringSet("stops", _state.value.favouriteStops).apply()
+    }
+
+    private fun Set<String>.toggle(value: String) = if (value in this) this - value else this + value
+
+    fun toggle3d() {
+        _state.update { it.copy(threeD = !it.threeD) }
+        prefs.edit().putBoolean("threeD", _state.value.threeD).apply()
+    }
+
+    fun toggleFollow() = _state.update { it.copy(following = !it.following) }
+    fun stopFollowing() = _state.update { if (it.following) it.copy(following = false) else it }
+
+    fun setPlanFrom(code: String?) = _state.update { it.copy(planFrom = code) }
+    fun setPlanTo(code: String?) = _state.update { it.copy(planTo = code) }
 
     fun showMessage(text: String) = _state.update { it.copy(message = text) }
     fun messageShown() = _state.update { it.copy(message = null) }

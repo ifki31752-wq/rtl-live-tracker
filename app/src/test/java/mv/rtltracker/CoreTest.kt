@@ -79,3 +79,36 @@ class CoreTest {
         Arrivals.upcoming(listOf("12:20:00", "11:00:00", "12:00:00", "bad"), LocalTime.of(11, 30)),
     )
 }
+
+class PlannerTest {
+    private fun stop(code: String, lon: Double, lat: Double = 4.17) = Stop(code, code, GeoPoint2(lat, lon), 0, emptyList())
+    private fun route(code: String, vararg stops: Stop) =
+        Route(code, "R$code", code, null, null, false, null, stops.toList())
+    private val a = stop("A", 73.500)
+    private val b = stop("B", 73.505)
+    private val c = stop("C", 73.510)
+    private val d = stop("D", 73.520)
+
+    @Test fun directRideRespectsDirection() {
+        val r = route("1", a, b, c)
+        assertEquals(2, Planner.plan(listOf(r), a, c).single().legs.single().stops)
+        assertTrue(Planner.plan(listOf(r), c, a).isEmpty())
+    }
+
+    @Test fun loopWrapsAround() {
+        val loop = route("1", a, b, c, a)
+        assertEquals(2, Planner.ride(loop, c, b)!!.stops)
+    }
+
+    @Test fun offersOneChange() {
+        val trip = Planner.plan(listOf(route("1", a, b), route("2", b, c, d)), a, d).single()
+        assertEquals(listOf("1", "2"), trip.legs.map { it.route.code })
+    }
+
+    @Test fun alertNeedsABusHeadingTowardsTheStop() {
+        val bus = TrackedBus("x", "x", "1", GeoPoint2(4.17, 73.503), 0, 0, 0, 90.0)
+        assertTrue(Alerts.approaching(bus, b.position))
+        assertFalse(Alerts.approaching(bus.copy(bearing = 270.0), b.position))
+        assertFalse(Alerts.approaching(bus, d.position))
+    }
+}

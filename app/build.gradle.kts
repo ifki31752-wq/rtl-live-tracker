@@ -14,8 +14,9 @@ android {
         applicationId = "mv.rtltracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // RTL's booking API, as used by rtl.mv. Override here if MTCC issues you a different one.
         buildConfigField("String", "RTL_BASE_URL", "\"https://bo.rtl.mv:4455/maldives/api/\"")
     }
@@ -23,6 +24,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Sideloaded build: signed with the local debug key. Use your own key to publish.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -58,7 +61,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("org.maplibre.gl:android-sdk:11.8.0")
 
     testImplementation("junit:junit:4.13.2")
 }

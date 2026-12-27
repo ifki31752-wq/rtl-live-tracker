@@ -21,7 +21,7 @@ data class Routes(val list: List<Route>, val savedAt: Long, val error: String? =
 class TransitRepository(private val api: RtlApi, private val dao: CacheDao) {
 
     suspend fun cachedRoutes(): Routes? = read("routes")?.let { (json, at) ->
-        runCatching { Routes(Parsing.routes(json), at) }.getOrNull()
+        withContext(Dispatchers.Default) { runCatching { Routes(Parsing.routes(json), at) }.getOrNull() }
     }
 
     suspend fun refreshRoutes(): Routes {
@@ -39,7 +39,7 @@ class TransitRepository(private val api: RtlApi, private val dao: CacheDao) {
         val key = "shape/$routeCode"
         read(key)?.let { (json, at) ->
             if (System.currentTimeMillis() - at < SHAPE_TTL_MS) {
-                runCatching { return Parsing.shape(json) }
+                withContext(Dispatchers.Default) { runCatching { Parsing.shape(json) }.getOrNull() }?.let { return it }
             }
         }
         return try {
@@ -60,7 +60,9 @@ class TransitRepository(private val api: RtlApi, private val dao: CacheDao) {
 
     private suspend fun read(key: String): Pair<JsonElement, Long>? {
         val entry = dao.get(key) ?: return null
-        return runCatching { Json.parseToJsonElement(entry.body) to entry.savedAt }.getOrNull()
+        return withContext(Dispatchers.Default) {
+            runCatching { Json.parseToJsonElement(entry.body) to entry.savedAt }.getOrNull()
+        }
     }
 
     private fun body(routeCode: String) = JsonObject(mapOf("routeCode" to JsonPrimitive(routeCode)))

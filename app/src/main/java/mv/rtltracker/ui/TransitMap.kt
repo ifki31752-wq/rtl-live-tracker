@@ -4,287 +4,371 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.BitmapDrawable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import mv.rtltracker.core.BusTracker
 import mv.rtltracker.core.GeoPoint2
 import mv.rtltracker.core.TrackedBus
-import org.osmdroid.config.Configuration
-import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.FolderOverlay
-import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 
-private fun GeoPoint2.toGeo() = GeoPoint(lat, lon)
+private const val STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
+private const val TILT_3D = 55.0
 
-private const val STOP_ZOOM = 15.0
+private fun GeoPoint2.latLng() = LatLng(lat, lon)
+private fun GeoPoint2.point() = Point.fromLngLat(lon, lat)
+private fun hex(color: Int) = "#%06X".format(color and 0xFFFFFF)
 
 /** Survives tab switches so the map reopens where the rider left it. */
 private object Camera {
-    var center = GeoPoint(4.1925, 73.5250) // between Malé and Hulhumalé
-    var zoom = 13.5
+    var position: CameraPosition? = null
     var handledFocus = 0L
 }
 
-/** Owns the osmdroid view and keeps its overlays in step with app state. */
+/** Owns the MapLibre view and keeps its GPU layers in step with app state. */
 private class MapController(context: Context) {
     var onBus: (TrackedBus) -> Unit = {}
     var onStop: (String) -> Unit = {}
     var onMapTap: () -> Unit = {}
+    var onUserMoved: () -> Unit = {}
+    var onError: (String) -> Unit = {}
 
-    val view: MapView
-    private val lines = FolderOverlay()
-    private val stops = FolderOverlay()
-    private val busLayer = FolderOverlay()
-    private val busMarkers = mutableMapOf<String, Marker>()
-    private val animators = mutableMapOf<String, ValueAnimator>()
-    private val userMarker: Marker
-    private val icons = mutableMapOf<String, BitmapDrawable>()
     private val density = context.resources.displayMetrics.density
+    val view: MapView
+    private var map: MapLibreMap? = null
+    private var style: Style? = null
+
+    private var state = UiState()
+    private var buses = emptyList<TrackedBus>()
+    private var stale = emptySet<String>()
     private var lineKey: Any? = null
     private var stopKey: Any? = null
+    private var busKeyState: Any? = null
+    private var userKey: Any? = null
+    private var threeD: Boolean? = null
+    private var followed: GeoPoint2? = null
+    private val shown = mutableMapOf<String, GeoPoint2>()
+    private var animator: ValueAnimator? = null
 
     init {
-        Configuration.getInstance().load(context, context.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
-        Configuration.getInstance().userAgentValue = context.packageName
-        view = MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            isTilesScaledToDpi = true
-            setMinZoomLevel(12.0)
-            setMaxZoomLevel(19.0)
-            setScrollableAreaLimitDouble(BoundingBox(4.30, 73.62, 4.10, 73.42))
-            controller.setZoom(Camera.zoom)
-            controller.setCenter(Camera.center)
-            // Invert lightness for a dark basemap.
-            val invert = ColorMatrix(
-                floatArrayOf(
-                    -0.8f, 0f, 0f, 0f, 215f,
-                    0f, -0.8f, 0f, 0f, 215f,
-                    0f, 0f, -0.8f, 0f, 225f,
-                    0f, 0f, 0f, 1f, 0f,
+        MapLibre.getInstance(context)
+        view = MapView(context)
+        view.onCreate(null)
+        view.addOnDidFailLoadingMapListener {
+            if (style == null) onError("The map couldn't load. Check your connection, then reopen the Map tab.")
+        }
+        view.getMapAsync(::ready)
+    }
+
+    private fun ready(m: MapLibreMap) {
+        map = m
+        m.uiSettings.isLogoEnabled = false
+        m.uiSettings.isAttributionEnabled = false
+        m.uiSettings.setCompassMargins(0, (150 * density).toInt(), (12 * density).toInt(), 0)
+        m.setMinZoomPreference(11.0)
+        m.setMaxZoomPreference(19.0)
+        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(4.27, 73.60, 4.13, 73.45))
+        m.cameraPosition = Camera.position ?: CameraPosition.Builder()
+            .target(LatLng(4.1755, 73.5093)).zoom(14.8).tilt(TILT_3D).bearing(-20.0).build()
+        m.addOnCameraMoveStartedListener { reason ->
+            if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserMoved()
+        }
+        m.addOnMapClickListener { tap(m, it) }
+        m.setStyle(Style.Builder().fromUri(STYLE_URL)) { loaded ->
+            addLayers(loaded)
+            style = loaded
+            apply()
+        }
+    }
+
+    private fun addLayers(s: Style) {
+        if (s.getSource("openmaptiles") != null) {
+            val buildings = FillExtrusionLayer("rtl-buildings", "openmaptiles")
+            buildings.setSourceLayer("building")
+            buildings.setMinZoom(13.5f)
+            buildings.setProperties(
+                PropertyFactory.fillExtrusionColor(0xFF2A2740.toInt()),
+                PropertyFactory.fillExtrusionHeight(
+                    Expression.coalesce(Expression.get("render_height"), Expression.literal(8)),
                 ),
+                PropertyFactory.fillExtrusionBase(
+                    Expression.coalesce(Expression.get("render_min_height"), Expression.literal(0)),
+                ),
+                PropertyFactory.fillExtrusionOpacity(0.85f),
             )
-            val grey = ColorMatrix().apply { setSaturation(0.15f) }
-            grey.postConcat(invert)
-            overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(grey))
+            s.addLayer(buildings)
         }
-        userMarker = marker().apply { icon = dot(0xFF3B82F6.toInt(), 18f) }
-        view.overlays.add(
-            MapEventsOverlay(object : MapEventsReceiver {
-                override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                    onMapTap()
-                    return true
-                }
-
-                override fun longPressHelper(p: GeoPoint?) = false
-            }),
+        for (id in listOf("routes", "stops", "user", "buses")) s.addSource(GeoJsonSource("rtl-$id"))
+        s.addLayer(
+            LineLayer("rtl-route-lines", "rtl-routes").withProperties(
+                PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.lineWidth(Expression.get("width")),
+                PropertyFactory.lineOpacity(Expression.get("opacity")),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
         )
-        view.overlays.add(lines)
-        view.overlays.add(stops)
-        view.overlays.add(busLayer)
+        s.addLayer(
+            CircleLayer("rtl-stop-dots", "rtl-stops").withProperties(
+                PropertyFactory.circleColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.circleRadius(Expression.get("radius")),
+                PropertyFactory.circleStrokeColor(0xFF000000.toInt()),
+                PropertyFactory.circleStrokeWidth(2f),
+            ),
+        )
+        s.addLayer(
+            CircleLayer("rtl-user-dot", "rtl-user").withProperties(
+                PropertyFactory.circleColor(0xFF3B82F6.toInt()),
+                PropertyFactory.circleRadius(8f),
+                PropertyFactory.circleStrokeColor(0xFFFFFFFF.toInt()),
+                PropertyFactory.circleStrokeWidth(3f),
+            ),
+        )
+        s.addImage("arrow", arrowBitmap())
+        s.addLayer(
+            SymbolLayer("rtl-bus-arrows", "rtl-buses").withProperties(
+                PropertyFactory.iconImage("arrow"),
+                PropertyFactory.iconRotate(Expression.get("bearing")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            ).withFilter(Expression.has("bearing")),
+        )
+        s.addLayer(
+            SymbolLayer("rtl-bus-badges", "rtl-buses").withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            ),
+        )
     }
 
-    private fun marker() = Marker(view).apply {
-        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-        setInfoWindow(null)
-        setOnMarkerClickListener { _, _ -> true }
-    }
-
-    fun update(state: UiState, buses: List<TrackedBus>, now: Long) {
-        updateLines(state)
-        updateStops(state)
-        updateBuses(state, buses, now)
-        view.overlays.remove(userMarker)
-        state.userLocation?.let {
-            userMarker.position = it.toGeo()
-            view.overlays.add(userMarker)
+    private fun tap(m: MapLibreMap, at: LatLng): Boolean {
+        val p = m.projection.toScreenLocation(at)
+        val r = 20 * density
+        val box = RectF(p.x - r, p.y - r, p.x + r, p.y + r)
+        val busId = m.queryRenderedFeatures(box, "rtl-bus-badges").firstOrNull()?.getStringProperty("id")
+        val bus = buses.firstOrNull { busKey(it) == busId }
+        if (bus != null) {
+            onBus(bus)
+            return true
         }
-        state.focus?.takeIf { it.id != Camera.handledFocus }?.let {
-            Camera.handledFocus = it.id
-            view.controller.setZoom(16.0)
-            view.controller.animateTo(it.position.toGeo())
-        }
-        view.invalidate()
+        val stop = m.queryRenderedFeatures(box, "rtl-stop-dots").firstOrNull()?.getStringProperty("id")
+        if (stop != null) onStop(stop) else onMapTap()
+        return true
     }
 
-    private fun updateLines(state: UiState) {
+    fun render(newState: UiState, newBuses: List<TrackedBus>, newStale: Set<String>) {
+        state = newState
+        buses = newBuses
+        stale = newStale
+        apply()
+    }
+
+    private fun apply() {
+        val m = map ?: return
+        val s = style ?: return
+        applyRoutes(s)
+        applyStops(s)
+        applyUser(s)
+        applyBuses(s)
+        applyCamera(m)
+    }
+
+    private fun source(s: Style, id: String) = s.getSourceAs<GeoJsonSource>("rtl-$id")
+
+    private fun applyRoutes(s: Style) {
         val key = listOf(state.filter, state.routes.map { it.code }, state.shapes.keys.toSet())
         if (key == lineKey) return
         lineKey = key
-        lines.items.clear()
+        val features = mutableListOf<Feature>()
         for (route in state.routes) {
             if (state.filter != null && state.filter != route.code) continue
-            // Without road geometry, show a route only when selected, joining its stops.
+            // Without road geometry, a selected route is shown by joining its stops.
             val shape = state.shapes[route.code]
                 ?: if (state.filter != null) listOf(route.stops.map { it.position }) else continue
-            val color = routeColorInt(route.colorHex)
             for (part in shape) {
-                lines.add(
-                    Polyline().apply {
-                        setPoints(part.map { it.toGeo() })
-                        outlinePaint.color = if (state.filter == null) (color and 0x00FFFFFF) or 0x66000000 else color
-                        outlinePaint.strokeWidth = (if (state.filter == null) 2.5f else 5f) * density
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        setInfoWindow(null)
-                        setOnClickListener { _, _, _ -> false }
-                    },
-                )
+                features += Feature.fromGeometry(LineString.fromLngLats(part.map { it.point() })).apply {
+                    addStringProperty("color", hex(routeColorInt(route.colorHex)))
+                    addNumberProperty("width", if (state.filter == null) 2.5 else 6.0)
+                    addNumberProperty("opacity", if (state.filter == null) 0.45 else 1.0)
+                }
             }
         }
+        source(s, "routes")?.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
-    fun updateStops(state: UiState) {
-        val zoomedIn = view.zoomLevelDouble >= STOP_ZOOM
-        val key = listOf(state.filter, state.selectedStop, state.routes.map { it.code }, zoomedIn)
+    private fun applyStops(s: Style) {
+        val key = listOf(state.filter, state.selectedStop, state.alertStop, state.routes.map { it.code })
         if (key == stopKey) return
         stopKey = key
-        stops.items.clear()
-        val shown = when {
-            state.filter != null -> state.route(state.filter)?.stops.orEmpty()
-            zoomedIn -> state.stops
-            else -> state.stops.filter { it.code == state.selectedStop }
-        }
-        for (stop in shown.distinctBy { it.code }) {
+        val stops = state.filter?.let { state.route(it)?.stops.orEmpty() } ?: state.stops
+        val features = stops.distinctBy { it.code }.map { stop ->
             val selected = stop.code == state.selectedStop
-            stops.add(
-                marker().apply {
-                    position = stop.position.toGeo()
-                    title = stop.name
-                    icon = dot(if (selected) 0xFF8B5CF6.toInt() else 0xFF9CA3AF.toInt(), if (selected) 20f else 12f)
-                    setOnMarkerClickListener { _, _ -> onStop(stop.code); true }
-                },
-            )
-        }
-    }
-
-    private fun updateBuses(state: UiState, buses: List<TrackedBus>, now: Long) {
-        val keys = buses.map(::busKey).toSet()
-        (busMarkers.keys - keys).toList().forEach { key ->
-            animators.remove(key)?.cancel()
-            busLayer.remove(busMarkers.remove(key))
-        }
-        for (bus in buses) {
-            val route = state.route(bus.routeCode) ?: continue
-            val key = busKey(bus)
-            val target = bus.position.toGeo()
-            var marker = busMarkers[key]
-            if (marker == null) {
-                marker = marker().also { it.position = target; busMarkers[key] = it; busLayer.add(it) }
-            } else if (marker.relatedObject != target) {
-                glide(key, marker, target)
+            val alert = stop.code == state.alertStop
+            Feature.fromGeometry(stop.position.point()).apply {
+                addStringProperty("id", stop.code)
+                addStringProperty("color", if (alert) "#FBBF24" else if (selected) "#8B5CF6" else "#9CA3AF")
+                addNumberProperty("radius", if (selected || alert) 9 else 4)
             }
-            marker.relatedObject = target
-            marker.icon = busIcon(
-                route.number,
-                if (BusTracker.isStale(bus, now)) 0xFF55555F.toInt() else routeColorInt(route.colorHex),
-                bus.bearing,
-                key == state.selectedBus,
-            )
-            marker.setOnMarkerClickListener { _, _ -> onBus(bus); true }
         }
+        source(s, "stops")?.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
-    /** Animates between two positions RTL actually reported; never past the newest one. */
-    private fun glide(key: String, marker: Marker, target: GeoPoint) {
-        animators.remove(key)?.cancel()
-        val start = GeoPoint(marker.position.latitude, marker.position.longitude)
-        animators[key] = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 900
-            addUpdateListener {
-                val t = it.animatedValue as Float
-                marker.position = GeoPoint(
-                    start.latitude + (target.latitude - start.latitude) * t,
-                    start.longitude + (target.longitude - start.longitude) * t,
+    private fun applyUser(s: Style) {
+        if (state.userLocation == userKey) return
+        userKey = state.userLocation
+        val features = listOfNotNull(state.userLocation?.let { Feature.fromGeometry(it.point()) })
+        source(s, "user")?.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    /** Glides between two positions RTL actually reported; never past the newest one. */
+    private fun applyBuses(s: Style) {
+        val key = listOf(buses.map { Triple(busKey(it), it.position, it.bearing) }, stale, state.selectedBus, state.routes.size)
+        if (key == busKeyState) return
+        busKeyState = key
+        animator?.cancel()
+        val start = buses.associate { busKey(it) to (shown[busKey(it)] ?: it.position) }
+        val moving = buses.any { start[busKey(it)] != it.position }
+
+        fun draw(t: Float) {
+            val features = buses.mapNotNull { bus ->
+                val route = state.route(bus.routeCode) ?: return@mapNotNull null
+                val id = busKey(bus)
+                val from = start.getValue(id)
+                val at = GeoPoint2(
+                    from.lat + (bus.position.lat - from.lat) * t,
+                    from.lon + (bus.position.lon - from.lon) * t,
                 )
-                view.invalidate()
+                shown[id] = at
+                val color = if (id in stale) 0xFF55555F.toInt() else routeColorInt(route.colorHex)
+                val selected = id == state.selectedBus
+                val icon = "bus-${route.number}-${hex(color)}-$selected"
+                if (s.getImage(icon) == null) s.addImage(icon, badgeBitmap(route.number, color, selected))
+                Feature.fromGeometry(at.point()).apply {
+                    addStringProperty("id", id)
+                    addStringProperty("icon", icon)
+                    bus.bearing?.let { addNumberProperty("bearing", it) }
+                }
             }
+            source(s, "buses")?.setGeoJson(FeatureCollection.fromFeatures(features))
+        }
+
+        shown.keys.retainAll(start.keys)
+        if (!moving) {
+            draw(1f)
+            return
+        }
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 900
+            addUpdateListener { draw(it.animatedValue as Float) }
             start()
         }
     }
 
-    private fun dot(color: Int, sizeDp: Float): BitmapDrawable = icons.getOrPut("dot/$color/$sizeDp") {
-        // Padding around the dot gives a comfortable touch target.
-        val size = (maxOf(sizeDp, 32f) * density).toInt()
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = 0xFF000000.toInt()
-        canvas.drawCircle(size / 2f, size / 2f, sizeDp * density / 2, paint)
-        paint.color = color
-        canvas.drawCircle(size / 2f, size / 2f, sizeDp * density / 2 - 2 * density, paint)
-        BitmapDrawable(view.resources, bitmap)
+    private fun applyCamera(m: MapLibreMap) {
+        if (threeD != state.threeD) {
+            val first = threeD == null
+            threeD = state.threeD
+            // Keep the saved tilt when returning to the tab; only react to the button.
+            if (!first || !state.threeD) {
+                m.animateCamera(CameraUpdateFactory.tiltTo(if (state.threeD) TILT_3D else 0.0), 500)
+            }
+        }
+        state.focus?.takeIf { it.id != Camera.handledFocus }?.let {
+            Camera.handledFocus = it.id
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(it.position.latLng(), 16.5), 900)
+        }
+        val target = if (state.following) buses.firstOrNull { busKey(it) == state.selectedBus }?.position else null
+        if (target != null && target != followed) {
+            m.animateCamera(CameraUpdateFactory.newLatLng(target.latLng()), 900)
+        }
+        followed = target
     }
 
-    private fun busIcon(number: String, color: Int, bearing: Double?, selected: Boolean): BitmapDrawable {
-        val angle = bearing?.let { ((it / 10).toInt() * 10).toFloat() }
-        return icons.getOrPut("bus/$number/$color/$angle/$selected") {
-            val size = (48 * density).toInt()
-            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val c = size / 2f
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            if (angle != null) {
-                canvas.save()
-                canvas.rotate(angle, c, c)
-                paint.color = 0xFFFFFFFF.toInt()
-                canvas.drawPath(
-                    Path().apply {
-                        moveTo(c, 0f)
-                        lineTo(c - 8 * density, 10 * density)
-                        lineTo(c + 8 * density, 10 * density)
-                        close()
-                    },
-                    paint,
-                )
-                canvas.restore()
-            }
-            paint.color = if (selected) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-            canvas.drawCircle(c, c, 17 * density, paint)
-            paint.color = color
-            canvas.drawCircle(c, c, 14 * density, paint)
-            paint.color = 0xFFFFFFFF.toInt()
-            paint.textSize = 11 * density
-            paint.textAlign = Paint.Align.CENTER
-            paint.typeface = Typeface.DEFAULT_BOLD
-            paint.setShadowLayer(2 * density, 0f, 0f, 0xFF000000.toInt())
-            canvas.drawText(number, c, c + 4 * density, paint)
-            BitmapDrawable(view.resources, bitmap)
+    private fun badgeBitmap(number: String, color: Int, selected: Boolean): Bitmap {
+        val size = (38 * density).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val c = size / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = if (selected) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        canvas.drawCircle(c, c, 18 * density, paint)
+        paint.color = color
+        canvas.drawCircle(c, c, 15 * density, paint)
+        paint.color = 0xFFFFFFFF.toInt()
+        paint.textSize = 11 * density
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.setShadowLayer(2 * density, 0f, 0f, 0xFF000000.toInt())
+        canvas.drawText(number, c, c + 4 * density, paint)
+        return bitmap
+    }
+
+    /** A pointer just outside the badge, rotated by the map layer. */
+    private fun arrowBitmap(): Bitmap {
+        val size = (58 * density).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = size / 2f
+        val path = Path().apply {
+            moveTo(c, 0f)
+            lineTo(c - 8 * density, 11 * density)
+            lineTo(c + 8 * density, 11 * density)
+            close()
+        }
+        Canvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+        return bitmap
+    }
+
+    private var started = false
+    private var resumed = false
+
+    fun lifecycle(event: Lifecycle.Event) {
+        when (event) {
+            Lifecycle.Event.ON_START -> if (!started) { view.onStart(); started = true }
+            Lifecycle.Event.ON_RESUME -> if (!resumed) { view.onResume(); resumed = true }
+            Lifecycle.Event.ON_PAUSE -> if (resumed) { view.onPause(); resumed = false }
+            Lifecycle.Event.ON_STOP -> if (started) { view.onStop(); started = false }
+            else -> Unit
         }
     }
 
     fun release() {
-        animators.values.forEach { it.cancel() }
-        Camera.center = GeoPoint(view.mapCenter.latitude, view.mapCenter.longitude)
-        Camera.zoom = view.zoomLevelDouble
-        view.onDetach()
+        animator?.cancel()
+        Camera.position = map?.cameraPosition ?: Camera.position
+        lifecycle(Lifecycle.Event.ON_PAUSE)
+        lifecycle(Lifecycle.Event.ON_STOP)
+        style = null
+        map = null
+        view.onDestroy()
     }
 }
 
@@ -292,38 +376,27 @@ private class MapController(context: Context) {
 fun TransitMap(
     state: UiState,
     buses: List<TrackedBus>,
-    now: Long,
+    stale: Set<String>,
     onBus: (TrackedBus) -> Unit,
     onStop: (String) -> Unit,
     onMapTap: () -> Unit,
+    onUserMoved: () -> Unit,
+    onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val controller = remember { MapController(context) }
-    var zoomedIn by remember { mutableStateOf(Camera.zoom >= STOP_ZOOM) }
-    val latestState by rememberUpdatedState(state)
     controller.onBus = onBus
     controller.onStop = onStop
     controller.onMapTap = onMapTap
+    controller.onUserMoved = onUserMoved
+    controller.onError = onError
 
     DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) controller.view.onResume()
-            if (event == Lifecycle.Event.ON_PAUSE) controller.view.onPause()
-        }
-        val zoomListener = object : MapListener {
-            override fun onScroll(event: ScrollEvent?) = false
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                zoomedIn = controller.view.zoomLevelDouble >= STOP_ZOOM
-                controller.updateStops(latestState)
-                return false
-            }
-        }
+        val observer = LifecycleEventObserver { _, event -> controller.lifecycle(event) }
         owner.lifecycle.addObserver(observer)
-        controller.view.addMapListener(zoomListener)
         onDispose {
             owner.lifecycle.removeObserver(observer)
-            controller.view.removeMapListener(zoomListener)
             controller.release()
         }
     }
@@ -331,9 +404,6 @@ fun TransitMap(
     AndroidView(
         factory = { controller.view },
         modifier = Modifier,
-        update = {
-            zoomedIn // re-run when crossing the stop zoom threshold
-            controller.update(state, buses, now)
-        },
+        update = { controller.render(state, buses, stale) },
     )
 }
