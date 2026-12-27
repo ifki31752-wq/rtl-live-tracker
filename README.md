@@ -1,0 +1,39 @@
+# RTL Live Tracker Maldives
+
+Independent Android app for RTL buses in Malé and Hulhumalé. Not made or endorsed by MTCC or RTL.
+Kotlin, Jetpack Compose, Material 3, OpenStreetMap (osmdroid), Retrofit, Room, MVVM.
+
+**Status:** core logic is unit tested. The full Android app has not yet been compiled or run on a device.
+
+## Get the APK with GitHub (no computer setup)
+1. Create a GitHub repository and upload this whole folder, including the hidden `.github` folder.
+2. Open the repository's **Actions** tab. "Build APK" runs on upload (or press *Run workflow*).
+3. When it is green, open the run and download **rtl-live-tracker-apk**. Unzip it to get `app-debug.apk`.
+4. Open the APK on your phone and allow "install unknown apps" when asked.
+
+If the build is red, copy the error from the log and send it back to be fixed.
+
+## Or build in Android Studio
+1. Install a current Android Studio and open this folder.
+2. Let Gradle sync (JDK 17 or newer; Android SDK 35).
+3. Press Run, or `./gradlew assembleDebug`. Output: `app/build/outputs/apk/debug/app-debug.apk`.
+
+No API key or account is needed for the map or the bus data.
+
+## Layout
+- `core/` pure logic: models, parsing, tracking, direction, arrivals
+- `data/` Retrofit API, Room cache, repository, one-shot location
+- `ui/` ViewModel and Compose screens, osmdroid map
+
+## Behaviour
+- Polls only while the app is visible: every 11 s for one route, 20 s for all 15.
+- Location is read once when you press the button. No background permission.
+- Routes, stops and road shapes are cached; bus positions never are. Map tiles are cached by osmdroid.
+- There is no demo mode and no simulated bus. If RTL is unreachable the app says so.
+
+## Check on first run
+- Buses appear during service hours and match what rtl.mv shows.
+- Port 4455 is blocked on some Wi-Fi networks; try mobile data.
+- OpenStreetMap's public tile servers suit personal use; for wide release use a tile provider.
+
+See `DATA_SOURCES.md` for the data investigation and MTCC permission.

@@ -1,0 +1,81 @@
+package mv.rtltracker
+
+import kotlinx.serialization.json.Json
+import mv.rtltracker.core.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.time.LocalTime
+
+/** The inline JSON below is test input in RTL's response format, never shown in the app. */
+class CoreTest {
+    private fun json(s: String) = Json.parseToJsonElement(s)
+    private val a = GeoPoint2(4.1700, 73.5050)
+    private val b = GeoPoint2(4.1700, 73.5100)
+    private val c = GeoPoint2(4.1700, 73.5200)
+    private fun stop(code: String, p: GeoPoint2, order: Int) = Stop(code, code, p, order, emptyList())
+    private val loop = Route("1", "R1", "Test", null, null, false, "Home",
+        listOf(stop("A", a, 1), stop("B", b, 2), stop("C", c, 3), stop("B2", b, 4), stop("A2", a, 5)))
+
+    @Test fun parsesRoutesAndSkipsBadStops() {
+        val routes = Parsing.routes(json("""{"routeResponse":[{"code":"133","routeNumber":"R1","name":"X","fare":10.0,
+            "isMiniBusRoute":0,"color":null,"busRouteStopList":[
+            {"code":"103","name":"T ","order":1,"latitude":"4.169366","longitude":"73.504676","timings":[{"order":1,"timing":"12:30:00"}]},
+            {"code":"bad","name":"Zero","order":2,"latitude":"0","longitude":"0","timings":null}]}]}"""))
+        assertEquals(1, routes.single().stops.size)
+        assertEquals("T", routes[0].stops[0].name)
+        assertNull(routes[0].colorHex)
+    }
+
+    @Test(expected = Parsing.FormatException::class)
+    fun changedEnvelopeIsAnError() { Parsing.buses(json("""{"something":[]}""")) }
+
+    @Test fun nullBusListMeansNoBuses() = assertTrue(Parsing.buses(json("""{"busList":null}""")).isEmpty())
+
+    @Test fun parsesShape() {
+        val lines = Parsing.shape(json("""{"roadShape":{"features":[{"geometry":{"type":"MultiLineString",
+            "coordinates":[[[73.50,4.17],[73.51,4.17]]]}}]}}"""))
+        assertEquals(4.17, lines.single().first().lat, 1e-9)
+    }
+
+    @Test fun trackerIgnoresJitterAndDetectsMovement() {
+        val t = BusTracker()
+        t.update("1", listOf(RawBus("C1", "C1", a)), 0)
+        val jitter = t.update("1", listOf(RawBus("C1", "C1", GeoPoint2(a.lat, a.lon + 0.00002))), 11_000).single()
+        assertNull(jitter.bearing)
+        assertEquals(0L, jitter.movedAt)
+        val moved = t.update("1", listOf(RawBus("C1", "C1", b)), 22_000).single()
+        assertEquals(90.0, moved.bearing!!, 0.5)
+        assertEquals(Motion.MOVING, BusTracker.motion(moved, 22_000))
+    }
+
+    @Test fun staleBusesExpireAndInvalidFixesAreDropped() {
+        val t = BusTracker()
+        assertTrue(t.update("1", listOf(RawBus("Z", "Z", GeoPoint2(0.0, 0.0))), 0).isEmpty())
+        val bus = t.update("1", listOf(RawBus("C1", "C1", a)), 0).single()
+        assertTrue(BusTracker.isStale(bus, 61_000))
+        assertTrue(t.snapshot(301_000).isEmpty())
+    }
+
+    @Test fun directionFollowsTheLoop() {
+        val outbound = TrackedBus("x", "x", "1", GeoPoint2(4.17, 73.507), 0, 0, 0, 90.0)
+        assertEquals("C", Direction.infer(outbound, loop)!!.towards)
+        assertEquals("B", Direction.infer(outbound, loop)!!.nextStop.code)
+        val back = outbound.copy(position = GeoPoint2(4.17, 73.515), bearing = 270.0)
+        assertEquals("Home", Direction.infer(back, loop)!!.towards)
+        assertNull(Direction.infer(outbound.copy(bearing = null), loop))
+    }
+
+    @Test fun onlyNearestStopPerVehicleIsReliable() {
+        val rows = listOf(EtaRow("C1", "B", 5, "23 Minutes "), EtaRow("C1", "A", 2, "5 Minutes "),
+            EtaRow("C2", "C", 9, "Entering the station"), EtaRow("C3", "C", 9, "soon"),
+            EtaRow("C4", "C", 9, "54 Minutes "))
+        val result = Arrivals.reliable(rows).associate { it.first.vehicle to it.first.stopCode }
+        assertEquals(mapOf("C1" to "A", "C2" to "C"), result)
+        assertEquals(EtaKind.DISPATCH, Arrivals.parse("Send in 5 minutes")!!.kind)
+    }
+
+    @Test fun upcomingDeparturesOnly() = assertEquals(
+        listOf("12:00", "12:20"),
+        Arrivals.upcoming(listOf("12:20:00", "11:00:00", "12:00:00", "bad"), LocalTime.of(11, 30)),
+    )
+}
