@@ -14,8 +14,11 @@ android {
         applicationId = "mv.rtltracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+        // Public values only (project URL and publishable key). Never a service_role or secret key.
+        buildConfigField("String", "SUPABASE_URL", "\"${providers.gradleProperty("SUPABASE_URL").getOrElse("")}\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"${providers.gradleProperty("SUPABASE_KEY").getOrElse("")}\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         // RTL's booking API, as used by rtl.mv. Override here if MTCC issues you a different one.
         buildConfigField("String", "RTL_BASE_URL", "\"https://bo.rtl.mv:4455/maldives/api/\"")

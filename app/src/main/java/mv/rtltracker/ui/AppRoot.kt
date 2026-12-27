@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -33,7 +34,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -41,7 +41,9 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
 
 @Composable
-fun AppRoot(vm: TransitViewModel = viewModel()) {
+fun AppRoot(vm: TransitViewModel = viewModel(), account: AccountViewModel = viewModel()) {
+    val accountState by account.state.collectAsStateWithLifecycle()
+    val start = remember { if (account.onboarded) "map" else "auth" }
     val state by vm.state.collectAsStateWithLifecycle()
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
@@ -54,6 +56,7 @@ fun AppRoot(vm: TransitViewModel = viewModel()) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch { vm.pollPositions() }
             launch { vm.pollArrivals() }
+            launch { vm.pollFlights() }
         }
     }
     LaunchedEffect(state.message) {
@@ -71,7 +74,7 @@ fun AppRoot(vm: TransitViewModel = viewModel()) {
     }
 
     fun tab(route: String) = nav.navigate(route) {
-        popUpTo(nav.graph.findStartDestination().id) { saveState = false }
+        popUpTo("map") { saveState = false }
         launchSingleTop = true
     }
     val tabs = listOf(
@@ -79,12 +82,13 @@ fun AppRoot(vm: TransitViewModel = viewModel()) {
         Triple("routes", "Routes", Icons.Filled.DirectionsBus),
         Triple("stops", "Stops", Icons.Filled.Place),
         Triple("plan", "Plan", Icons.Filled.Directions),
+        Triple("more", "More", Icons.Filled.MoreHoriz),
     )
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar {
+            if (current != "auth" && current.isNotEmpty()) NavigationBar {
                 for ((route, label, icon) in tabs) {
                     NavigationBarItem(
                         selected = current == route || current.startsWith(route.dropLast(1) + "/"),
@@ -101,7 +105,7 @@ fun AppRoot(vm: TransitViewModel = viewModel()) {
     ) { padding ->
         NavHost(
             navController = nav,
-            startDestination = "map",
+            startDestination = start,
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
             enterTransition = { fadeIn() },
             exitTransition = { fadeOut() },
@@ -114,6 +118,22 @@ fun AppRoot(vm: TransitViewModel = viewModel()) {
             }
             composable("stops") {
                 StopsScreen(state, vm, onStop = { nav.navigate("stop/$it") })
+            }
+            composable("auth") {
+                AuthScreen(
+                    account, accountState,
+                    onDone = {
+                        account.finishOnboarding()
+                        if (!nav.popBackStack("more", false)) nav.navigate("map") { popUpTo("auth") { inclusive = true } }
+                    },
+                    onLegal = { nav.navigate("legal/$it") },
+                )
+            }
+            composable("more") {
+                MoreScreen(state, vm, accountState, account, onSignIn = { nav.navigate("auth") }, onLegal = { nav.navigate("legal/$it") })
+            }
+            composable("legal/{id}") { back ->
+                LegalScreen(back.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() })
             }
             composable("plan") {
                 PlanScreen(state, vm, onShowRoute = { vm.showRouteOnMap(it); tab("map") })

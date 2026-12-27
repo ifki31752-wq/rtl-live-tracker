@@ -62,7 +62,7 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
         TransitMap(
             state, visible, stale,
             onBus = vm::selectBus, onStop = vm::selectStop, onMapTap = vm::clearSelection,
-            onUserMoved = vm::stopFollowing, onError = vm::showMessage,
+            onUserMoved = vm::stopFollowing, onError = vm::showMessage, onFlight = vm::selectFlight,
         )
 
         Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth()) {
@@ -71,12 +71,18 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
             ) {
+                if (state.flightsEnabled) item { Chip("✈ Flights", state.showFlights) { vm.toggleFlights() } }
                 item { Chip("All", state.filter == null) { vm.setFilter(null) } }
                 items(state.routes, key = { it.code }) { route ->
                     Chip(route.number, state.filter == route.code) { vm.setFilter(route.code) }
                 }
             }
             StatusBar(state, visible.count { !BusTracker.isStale(it, now) }, now, vm)
+            if (state.showFlights) {
+                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.padding(horizontal = 12.dp)) {
+                    Text(state.flightStatus.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp, 6.dp))
+                }
+            }
         }
 
         Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()) {
@@ -103,6 +109,26 @@ fun MapScreen(state: UiState, vm: TransitViewModel, onStopDetails: (String) -> U
             // Remember the last shown item so the card keeps its content while sliding out.
             var lastBus by remember { mutableStateOf<TrackedBus?>(null) }
             if (selectedBus != null) lastBus = selectedBus else if (selectedStop != null) lastBus = null
+            val flight = state.flights.firstOrNull { it.hex == state.selectedFlight }
+            if (flight != null) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(20.dp, 12.dp, 12.dp, 20.dp)) {
+                        CardTitle(flight.callsign ?: flight.registration ?: flight.hex.uppercase(), vm::clearSelection)
+                        Field("Aircraft", listOfNotNull(flight.type, flight.registration).joinToString(" · ").ifEmpty { "Not reported" })
+                        Field(
+                            "Altitude and speed",
+                            (if (flight.onGround) "On the ground" else flight.altitudeFeet?.let { "$it ft" } ?: "Altitude unknown") +
+                                (flight.speedKnots?.let { " · ${it.toInt()} knots" } ?: ""),
+                        )
+                        Field("Heading", flight.track?.let { "${it.toInt()}° (${Geo.compass(it)})" } ?: "Not reported")
+                        Field("Position age", flight.positionAgeSeconds?.let { "${it.toInt()} s when received" } ?: "Not reported")
+                    }
+                }
+            }
             AnimatedVisibility(
                 selectedBus != null || selectedStop != null,
                 enter = slideInVertically { it },

@@ -1,0 +1,11 @@
+Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+
+- Location is off until you press a location button.
+- One reading is taken each time. There is no continuous or background tracking.
+- It is used to find nearby stops and show you on the map.
+- It is held in memory, never uploaded, and never shown to other users.
+- No location history is kept.
+- Refusing permission does not stop you viewing buses or flights.
+- Change permission at any time in Android settings. "Forget" under More removes the current reading.
+
+If you use Share or Walk there, you send a stop or bus position to the app you choose.

@@ -1,0 +1,9 @@
+Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+
+Do not:
+- try to access other people's accounts or data;
+- attack, overload or probe the app, account server or data services;
+- automate requests or extract data in bulk;
+- use the app to track, harass or endanger anyone;
+- present it as an official RTL, MTCC or government service;
+- use it commercially without the permissions that requires.

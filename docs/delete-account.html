@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delete your account</title><body style="font-family:sans-serif;max-width:42rem;margin:auto;padding:1rem;line-height:1.5"><h1>Delete your account</h1><p>For RTL Live Tracker (independent app). Deleting removes your account and consent record and cannot be undone. Provider backups may keep copies until they expire.</p>
+<p id="off" hidden>Accounts are not switched on yet, so there is nothing to delete.</p>
+<form id="f"><p><input id="e" type="email" placeholder="Email" required> <input id="p" type="password" placeholder="Password" required></p>
+<p><label><input type="checkbox" required> I want my account deleted</label></p><button>Delete account</button></form><p id="m" role="status"></p>
+<script src="config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(!window.SUPABASE_URL){$("f").hidden=true;$("off").hidden=false}
+$("f").onsubmit=async ev=>{ev.preventDefault();$("m").textContent="Working...";
+ try{const h={apikey:window.SUPABASE_KEY,"Content-Type":"application/json"};
+  let r=await fetch(window.SUPABASE_URL+"/auth/v1/token?grant_type=password",{method:"POST",headers:h,body:JSON.stringify({email:$("e").value,password:$("p").value})});
+  if(!r.ok)throw new Error("Sign-in failed. Check your email and password.");
+  const t=(await r.json()).access_token;
+  r=await fetch(window.SUPABASE_URL+"/rest/v1/rpc/delete_my_account",{method:"POST",headers:{...h,Authorization:"Bearer "+t},body:"{}"});
+  if(!r.ok)throw new Error("Deletion failed. Please try again later.");
+  $("f").hidden=true;$("m").textContent="Your account has been deleted.";
+ }catch(e){$("m").textContent=e.message}};
+</script></body></html>

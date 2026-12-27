@@ -112,3 +112,24 @@ class PlannerTest {
         assertFalse(Alerts.approaching(bus, d.position))
     }
 }
+
+class FlightTest {
+    @Test fun parsesAndDropsOldPositions() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"ac":[{"hex":"a","flight":"TEST1 ","lat":4.2,"lon":73.5,"alt_baro":"ground","seen_pos":2},
+               {"hex":"b","lat":4.2,"lon":73.5,"alt_baro":3000,"seen_pos":500},{"hex":"c"}]}""",
+        )
+        val flight = Flights.parse(json).single()
+        assertEquals("TEST1", flight.callsign)
+        assertTrue(flight.onGround)
+    }
+
+    @Test fun busShapePointsAlongHeading() {
+        val c = GeoPoint2(4.17, 73.5)
+        val east = BusShape.rectangle(c, 90.0, 100.0, 40.0)
+        val length = Geo.distance(east[1], east[2])
+        assertEquals(100.0, length, 1.0)
+        assertTrue(east[0].lon > c.lon)
+        assertEquals(east.first(), east.last())
+    }
+}

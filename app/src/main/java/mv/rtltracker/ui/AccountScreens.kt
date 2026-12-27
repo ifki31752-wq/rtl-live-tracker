@@ -1,0 +1,263 @@
+package mv.rtltracker.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+
+const val DISCLAIMER =
+    "This is an independent, non-commercial public transport information application. It is not an " +
+        "official application of RTL, MTCC or the Government of Maldives unless explicitly authorized.\n\n" +
+        "Bus positions, schedules and estimated arrival times may be delayed, inaccurate or unavailable " +
+        "due to GPS, network or third-party service interruptions.\n\n" +
+        "Users should verify important transport information through official sources.\n\n" +
+        "The application does not operate public buses or control transport services."
+
+val LEGAL_DOCS = listOf(
+    "privacy" to "Privacy Policy",
+    "terms" to "Terms and Conditions",
+    "location" to "Location Data Policy",
+    "analytics" to "Cookie and Analytics Policy",
+    "retention" to "Data Retention Policy",
+    "community" to "Community Guidelines",
+    "acceptable-use" to "Acceptable Use Policy",
+    "security" to "Security and Data Breach Policy",
+    "third-parties" to "Third-Party Services",
+    "copyright" to "Copyright and Attribution",
+)
+
+@Composable
+private fun Field(value: String, label: String, password: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, onChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else KeyboardType.Email),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+fun AuthScreen(account: AccountViewModel, state: AccountState, onDone: () -> Unit, onLegal: (String) -> Unit) {
+    var mode by rememberSaveable { mutableStateOf("in") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var accepted by rememberSaveable { mutableStateOf(false) } // never preselected
+
+    LaunchedEffect(state.email) { if (state.email != null) onDone() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("RTL Live Tracker", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text(
+            when (mode) { "up" -> "Create an account"; "reset" -> "Reset your password"; else -> "Sign in" },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        if (!state.configured) {
+            Text("Accounts aren't switched on in this build yet. Everything else works without one.", color = Warning)
+        }
+        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Field(email, "Email") { email = it }
+        if (mode == "reset" && state.resetSent) Field(code, "Code from the email") { code = it }
+        if (mode != "reset" || state.resetSent) {
+            Field(password, if (mode == "reset") "New password" else "Password", password = true) { password = it }
+        }
+        if (mode == "up") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(accepted, { accepted = it })
+                Text("I accept the Terms and the Privacy Policy")
+            }
+            Row {
+                TextButton(onClick = { onLegal("terms") }) { Text("Read Terms") }
+                TextButton(onClick = { onLegal("privacy") }) { Text("Read Privacy Policy") }
+            }
+            Text("Use at least 8 characters.", style = MaterialTheme.typography.bodySmall)
+        }
+        state.message?.let { Text(it, color = Warning) }
+
+        val ready = state.configured && !state.busy && email.contains("@") && when (mode) {
+            "up" -> accepted && password.length >= 8
+            "reset" -> !state.resetSent || (code.isNotBlank() && password.length >= 8)
+            else -> password.isNotEmpty()
+        }
+        Button(
+            onClick = {
+                when {
+                    mode == "up" -> account.signUp(email, password)
+                    mode == "in" -> account.signIn(email, password)
+                    state.resetSent -> account.finishReset(email, code, password)
+                    else -> account.requestReset(email)
+                }
+            },
+            enabled = ready,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                when {
+                    mode == "up" -> "Create account"
+                    mode == "in" -> "Sign in"
+                    state.resetSent -> "Change password"
+                    else -> "Email me a code"
+                },
+            )
+        }
+        Row {
+            TextButton(onClick = { mode = if (mode == "in") "up" else "in"; account.clearMessage() }) {
+                Text(if (mode == "in") "Create account" else "I have an account")
+            }
+            if (mode == "in") TextButton(onClick = { mode = "reset"; account.clearMessage() }) { Text("Forgot password") }
+        }
+        OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Continue without an account") }
+        Text(DISCLAIMER, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun MoreScreen(
+    state: UiState,
+    vm: TransitViewModel,
+    accountState: AccountState,
+    account: AccountViewModel,
+    onSignIn: () -> Unit,
+    onLegal: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var deleting by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    val locate = rememberLocateAction(vm, moveMap = false)
+
+    LaunchedEffect(accountState.export) {
+        accountState.export?.let {
+            val favourites = "favourite routes: ${state.favouriteRoutes}, favourite stops: ${state.favouriteStops}"
+            share(context, "$it\nOn this phone only - $favourites")
+            account.exportShared()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Header("More")
+        if (accountState.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        accountState.message?.let { Text(it, color = Warning, modifier = Modifier.padding(16.dp)) }
+
+        SectionTitle("Account")
+        val email = accountState.email
+        if (email == null) {
+            ListItem(
+                headlineContent = { Text("Not signed in") },
+                supportingContent = { Text("An account is optional.") },
+                trailingContent = { Button(onClick = onSignIn) { Text("Sign in") } },
+            )
+        } else {
+            ListItem(headlineContent = { Text(email) }, supportingContent = { Text("Stored on the server: email, hashed password, consent record.") })
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                TextButton(onClick = account::export) { Text("Export my data") }
+                TextButton(onClick = account::signOut) { Text("Sign out") }
+                TextButton(onClick = { deleting = true }) { Text("Delete account", color = Warning) }
+            }
+        }
+
+        SectionTitle("Privacy settings")
+        ListItem(
+            headlineContent = { Text("Location") },
+            supportingContent = {
+                Text(
+                    "Off until you press a location button. One fix at a time, kept in memory, never uploaded." +
+                        if (state.userLocation != null) " A position is currently held." else "",
+                )
+            },
+        )
+        Row(Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = locate) { Text("Use once") }
+            TextButton(onClick = vm::forgetLocation, enabled = state.userLocation != null) { Text("Forget") }
+            TextButton(onClick = { openAppSettings(context) }) { Text("Android permissions") }
+        }
+        ListItem(headlineContent = { Text("Analytics and ads") }, supportingContent = { Text("None. No analytics, advertising or crash-reporting SDKs.") })
+        ListItem(headlineContent = { Text("Notifications") }, supportingContent = { Text("No push notifications. Stop alerts show only while the app is open.") })
+        TextButton(onClick = vm::clearLocalData, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear favourites and saved choices") }
+
+        SectionTitle("Data sources")
+        ListItem(
+            headlineContent = { Text("RTL bus data") },
+            supportingContent = { Text("Used without written MTCC permission so far.") },
+            trailingContent = { Switch(state.busesEnabled, { vm.setBusesEnabled(it) }) },
+        )
+        ListItem(
+            headlineContent = { Text("Flight data (adsb.lol)") },
+            supportingContent = { Text("Community receivers, open data (ODbL).") },
+            trailingContent = { Switch(state.flightsEnabled, { vm.setFlightsEnabled(it) }) },
+        )
+
+        SectionTitle("Legal")
+        for ((id, title) in LEGAL_DOCS) {
+            ListItem(headlineContent = { Text(title) }, modifier = Modifier.clickable { onLegal(id) })
+        }
+        Text(DISCLAIMER, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+    }
+
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false; password = "" },
+            title = { Text("Delete account?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This removes your account and consent records. It can't be undone. Copies in the provider's backups may remain until they expire.")
+                    Field(password, "Your password", password = true) { password = it }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { account.deleteAccount(password); deleting = false; password = "" },
+                    enabled = password.isNotEmpty(),
+                ) { Text("Delete", color = Warning) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = false; password = "" }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+fun LegalScreen(id: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val text = remember(id) {
+        runCatching { context.assets.open("legal/$id.txt").bufferedReader().use { it.readText() } }
+            .getOrDefault("This document could not be loaded.")
+    }
+    Column(Modifier.fillMaxSize()) {
+        Header(LEGAL_DOCS.firstOrNull { it.first == id }?.second ?: "Legal", onBack)
+        Text(text, Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
+    }
+}

@@ -1,0 +1,5 @@
+Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+
+The app uses no cookies of its own, no analytics, no advertising identifiers and no crash-reporting service. There is therefore no analytics consent to give or withdraw.
+
+Third-party services may keep server logs. If analytics is ever added, it must be optional, off by default, and this policy updated first.

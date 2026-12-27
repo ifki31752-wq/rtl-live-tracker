@@ -1,0 +1,5 @@
+Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+
+The app has no messaging, posting or public profiles, so users cannot contact each other through it. Blocking and reporting tools are therefore not provided. If such features are added, moderation and reporting must come first.
+
+When reporting problems on the public project page, be respectful and do not share other people's personal information.

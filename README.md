@@ -40,3 +40,16 @@ No API key or account is needed for the map or the bus data.
 - OpenFreeMap tiles need no key and are provided as is. 3D building heights depend on OpenStreetMap data.
 
 See `DATA_SOURCES.md` for the data investigation and MTCC permission.
+
+## Accounts (optional)
+1. Create a free project at supabase.com.
+2. SQL Editor: run `supabase/001_accounts.sql`.
+3. Put the project URL and publishable key in `gradle.properties` and `docs/config.js`. Never use the secret key.
+4. Authentication settings: minimum password length 8; add `{{ .Token }}` to the "Reset password" email template.
+5. The built-in email sender is very limited; set up custom SMTP before others register.
+
+## Flights
+Aircraft within 100 NM of Velana from adsb.lol (ODbL). Coverage depends on volunteer receivers. Not for navigation.
+
+## Legal
+See `COMPLIANCE.md`. Policies are in the app under More, and in `docs/` for web hosting.

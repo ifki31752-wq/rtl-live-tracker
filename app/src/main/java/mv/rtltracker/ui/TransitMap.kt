@@ -17,6 +17,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import mv.rtltracker.core.BusShape
+import mv.rtltracker.core.Flight
 import mv.rtltracker.core.GeoPoint2
 import mv.rtltracker.core.TrackedBus
 import org.maplibre.android.MapLibre
@@ -39,6 +41,7 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
 
 private const val STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 private const val TILT_3D = 55.0
@@ -60,6 +63,7 @@ private class MapController(context: Context) {
     var onMapTap: () -> Unit = {}
     var onUserMoved: () -> Unit = {}
     var onError: (String) -> Unit = {}
+    var onFlight: (String) -> Unit = {}
 
     private val density = context.resources.displayMetrics.density
     val view: MapView
@@ -72,6 +76,8 @@ private class MapController(context: Context) {
     private var lineKey: Any? = null
     private var stopKey: Any? = null
     private var busKeyState: Any? = null
+    private var flightKey: List<Flight>? = null
+    private var drawnZoom = 14.8
     private var userKey: Any? = null
     private var threeD: Boolean? = null
     private var followed: GeoPoint2? = null
@@ -102,6 +108,14 @@ private class MapController(context: Context) {
             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) onUserMoved()
         }
         m.addOnMapClickListener { tap(m, it) }
+        // Bus models are resized after zooming so they stay readable.
+        m.addOnCameraIdleListener {
+            if (kotlin.math.abs(m.cameraPosition.zoom - drawnZoom) > 0.25) {
+                drawnZoom = m.cameraPosition.zoom
+                busKeyState = null
+                apply()
+            }
+        }
         m.setStyle(Style.Builder().fromUri(STYLE_URL)) { loaded ->
             addLayers(loaded)
             style = loaded
@@ -126,7 +140,7 @@ private class MapController(context: Context) {
             )
             s.addLayer(buildings)
         }
-        for (id in listOf("routes", "stops", "user", "buses")) s.addSource(GeoJsonSource("rtl-$id"))
+        for (id in listOf("routes", "stops", "user", "buses", "models", "flights")) s.addSource(GeoJsonSource("rtl-$id"))
         s.addLayer(
             LineLayer("rtl-route-lines", "rtl-routes").withProperties(
                 PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
@@ -152,19 +166,27 @@ private class MapController(context: Context) {
                 PropertyFactory.circleStrokeWidth(3f),
             ),
         )
-        s.addImage("arrow", arrowBitmap())
         s.addLayer(
-            SymbolLayer("rtl-bus-arrows", "rtl-buses").withProperties(
-                PropertyFactory.iconImage("arrow"),
-                PropertyFactory.iconRotate(Expression.get("bearing")),
-                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-                PropertyFactory.iconAllowOverlap(true),
-                PropertyFactory.iconIgnorePlacement(true),
-            ).withFilter(Expression.has("bearing")),
+            FillExtrusionLayer("rtl-bus-models", "rtl-models").withProperties(
+                PropertyFactory.fillExtrusionColor(Expression.toColor(Expression.get("color"))),
+                PropertyFactory.fillExtrusionBase(Expression.get("base")),
+                PropertyFactory.fillExtrusionHeight(Expression.get("height")),
+            ),
         )
         s.addLayer(
             SymbolLayer("rtl-bus-badges", "rtl-buses").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconOffset(arrayOf(0f, -34f)),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            ),
+        )
+        s.addImage("plane", planeBitmap())
+        s.addLayer(
+            SymbolLayer("rtl-planes", "rtl-flights").withProperties(
+                PropertyFactory.iconImage("plane"),
+                PropertyFactory.iconRotate(Expression.get("track")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true),
             ),
@@ -175,7 +197,12 @@ private class MapController(context: Context) {
         val p = m.projection.toScreenLocation(at)
         val r = 20 * density
         val box = RectF(p.x - r, p.y - r, p.x + r, p.y + r)
-        val busId = m.queryRenderedFeatures(box, "rtl-bus-badges").firstOrNull()?.getStringProperty("id")
+        val plane = m.queryRenderedFeatures(box, "rtl-planes").firstOrNull()?.getStringProperty("id")
+        if (plane != null) {
+            onFlight(plane)
+            return true
+        }
+        val busId = m.queryRenderedFeatures(box, "rtl-bus-badges", "rtl-bus-models").firstOrNull()?.getStringProperty("id")
         val bus = buses.firstOrNull { busKey(it) == busId }
         if (bus != null) {
             onBus(bus)
@@ -200,6 +227,7 @@ private class MapController(context: Context) {
         applyStops(s)
         applyUser(s)
         applyBuses(s)
+        applyFlights(s)
         applyCamera(m)
     }
 
@@ -280,6 +308,7 @@ private class MapController(context: Context) {
                 }
             }
             source(s, "buses")?.setGeoJson(FeatureCollection.fromFeatures(features))
+            source(s, "models")?.setGeoJson(FeatureCollection.fromFeatures(busModels()))
         }
 
         shown.keys.retainAll(start.keys)
@@ -292,6 +321,67 @@ private class MapController(context: Context) {
             addUpdateListener { draw(it.animatedValue as Float) }
             start()
         }
+    }
+
+    /** Each bus as stacked 3D blocks: body, windows, roof and windscreen. */
+    private fun busModels(): List<Feature> {
+        val metresPerDp = 78_063.0 / Math.pow(2.0, drawnZoom)
+        val length = (44 * metresPerDp).coerceIn(10.0, 500.0)
+        return buses.flatMap { bus ->
+            val route = state.route(bus.routeCode) ?: return@flatMap emptyList<Feature>()
+            val id = busKey(bus)
+            val at = shown[id] ?: bus.position
+            val heading = bus.bearing ?: 0.0
+            // With no known heading, draw a square block so no direction is implied.
+            val long = if (bus.bearing == null) length * 0.55 else length
+            val wide = if (bus.bearing == null) length * 0.55 else length * 0.4
+            val body = hex(if (id in stale) 0xFF55555F.toInt() else routeColorInt(route.colorHex))
+            fun block(color: String, along: Double, across: Double, base: Double, top: Double, forward: Double = 0.0): Feature {
+                val ring = BusShape.rectangle(at, heading, along, across, forward).map { it.point() }
+                return Feature.fromGeometry(Polygon.fromLngLats(listOf(ring))).apply {
+                    addStringProperty("id", id)
+                    addStringProperty("color", color)
+                    addNumberProperty("base", base * length)
+                    addNumberProperty("height", top * length)
+                }
+            }
+            listOfNotNull(
+                block("#111118", long * 0.86, wide * 0.92, 0.0, 0.05),
+                block(body, long, wide, 0.05, 0.17),
+                block("#1B2233", long * 0.97, wide * 0.97, 0.17, 0.27),
+                block(body, long, wide, 0.27, 0.32),
+                block("#E5E7EB", long * 0.5, wide * 0.6, 0.32, 0.35),
+                bus.bearing?.let { block("#93C5FD", long * 0.06, wide * 0.9, 0.14, 0.28, long * 0.49) },
+            )
+        }
+    }
+
+    private fun applyFlights(s: Style) {
+        if (state.flights == flightKey) return
+        flightKey = state.flights
+        val features = state.flights.map { flight ->
+            Feature.fromGeometry(flight.position.point()).apply {
+                addStringProperty("id", flight.hex)
+                addNumberProperty("track", flight.track ?: 0.0)
+            }
+        }
+        source(s, "flights")?.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    private fun planeBitmap(): Bitmap {
+        val size = (34 * density).toInt()
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val u = size / 24f
+        val path = Path().apply {
+            moveTo(12 * u, 1 * u)
+            for ((x, y) in listOf(14f to 9f, 23f to 14f, 23f to 16f, 14f to 13f, 13f to 19f, 16f to 22f, 12f to 21f, 8f to 22f, 11f to 19f, 10f to 13f, 1f to 16f, 1f to 14f, 10f to 9f)) {
+                lineTo(x * u, y * u)
+            }
+            close()
+        }
+        val canvas = Canvas(bitmap)
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFBBF24.toInt() })
+        return bitmap
     }
 
     private fun applyCamera(m: MapLibreMap) {
@@ -333,21 +423,6 @@ private class MapController(context: Context) {
         return bitmap
     }
 
-    /** A pointer just outside the badge, rotated by the map layer. */
-    private fun arrowBitmap(): Bitmap {
-        val size = (58 * density).toInt()
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = size / 2f
-        val path = Path().apply {
-            moveTo(c, 0f)
-            lineTo(c - 8 * density, 11 * density)
-            lineTo(c + 8 * density, 11 * density)
-            close()
-        }
-        Canvas(bitmap).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
-        return bitmap
-    }
-
     private var started = false
     private var resumed = false
 
@@ -382,6 +457,7 @@ fun TransitMap(
     onMapTap: () -> Unit,
     onUserMoved: () -> Unit,
     onError: (String) -> Unit,
+    onFlight: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -391,6 +467,7 @@ fun TransitMap(
     controller.onMapTap = onMapTap
     controller.onUserMoved = onUserMoved
     controller.onError = onError
+    controller.onFlight = onFlight
 
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event -> controller.lifecycle(event) }

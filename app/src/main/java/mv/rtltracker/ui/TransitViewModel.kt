@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.withPermit
 import mv.rtltracker.core.Alerts
 import mv.rtltracker.core.BusTracker
 import mv.rtltracker.core.EtaRow
+import mv.rtltracker.core.Flight
+import mv.rtltracker.data.FlightRepository
 import mv.rtltracker.core.GeoPoint2
 import mv.rtltracker.core.Route
 import mv.rtltracker.core.Stop
@@ -69,6 +71,12 @@ data class UiState(
     val planTo: String? = null,
     /** Increments when an alert fires, so the screen can vibrate once. */
     val alertCount: Int = 0,
+    val busesEnabled: Boolean = true,
+    val flightsEnabled: Boolean = true,
+    val showFlights: Boolean = false,
+    val flights: List<Flight> = emptyList(),
+    val flightStatus: String? = null,
+    val selectedFlight: String? = null,
 ) {
     fun route(code: String) = routes.firstOrNull { it.code == code }
 
@@ -101,6 +109,8 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
             favouriteRoutes = prefs.getStringSet("routes", emptySet()).orEmpty().toSet(),
             favouriteStops = prefs.getStringSet("stops", emptySet()).orEmpty().toSet(),
             threeD = prefs.getBoolean("threeD", true),
+            busesEnabled = prefs.getBoolean("buses", true),
+            flightsEnabled = prefs.getBoolean("flights", true),
         ),
     )
     val state = _state.asStateFlow()
@@ -113,6 +123,10 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.update { it.copy(loadingRoutes = true, routesError = null) }
             repository.cachedRoutes()?.let(::publish)
+            if (!_state.value.busesEnabled) {
+                _state.update { it.copy(loadingRoutes = false) }
+                return@launch
+            }
             try {
                 publish(repository.refreshRoutes())
             } catch (e: CancellationException) {
@@ -141,7 +155,8 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         combine(
             _state.map { s ->
                 val alertRoutes = s.alertStop?.let { stop -> s.routesServing(stop).map { it.code } }.orEmpty()
-                (s.filter?.let { listOf(it) + alertRoutes } ?: s.routes.map { it.code }).distinct()
+                if (!s.busesEnabled) emptyList()
+                else (s.filter?.let { listOf(it) + alertRoutes } ?: s.routes.map { it.code }).distinct()
             }.distinctUntilChanged(),
             refreshTick,
         ) { codes, _ -> codes }.collectLatest { codes ->
@@ -154,7 +169,58 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val flightRepository = FlightRepository()
+
+    /** Only while the flight layer is on and the app is visible. */
+    suspend fun pollFlights() {
+        _state.map { it.showFlights && it.flightsEnabled }.distinctUntilChanged().collectLatest { on ->
+            while (on) {
+                try {
+                    val flights = flightRepository.nearMale()
+                    _state.update {
+                        it.copy(flights = flights, flightStatus = if (flights.isEmpty()) "No aircraft received near Malé" else "${flights.size} aircraft · adsb.lol")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _state.update { it.copy(flights = emptyList(), flightStatus = "Flight data unavailable") }
+                }
+                delay(10_000)
+            }
+        }
+    }
+
+    fun toggleFlights() = _state.update {
+        it.copy(showFlights = !it.showFlights, flights = emptyList(), selectedFlight = null, flightStatus = "Loading flights…")
+    }
+
+    fun selectFlight(hex: String) = _state.update {
+        it.copy(selectedFlight = hex, selectedBus = null, selectedStop = null, etaRoutes = emptySet(), following = false)
+    }
+
+    fun setBusesEnabled(on: Boolean) {
+        prefs.edit().putBoolean("buses", on).apply()
+        // Cached routes stay; live requests stop and positions are removed.
+        _state.update { it.copy(busesEnabled = on, buses = emptyList(), etaRoutes = emptySet(), lastLiveAt = null, liveError = null) }
+        if (on) { loadRoutes() }
+    }
+
+    fun setFlightsEnabled(on: Boolean) {
+        prefs.edit().putBoolean("flights", on).apply()
+        _state.update { it.copy(flightsEnabled = on, showFlights = it.showFlights && on, flights = emptyList(), selectedFlight = null) }
+    }
+
+    fun forgetLocation() = _state.update { it.copy(userLocation = null) }
+
+    fun clearLocalData() {
+        prefs.edit().remove("routes").remove("stops").remove("threeD").apply()
+        _state.update {
+            it.copy(favouriteRoutes = emptySet(), favouriteStops = emptySet(), alertStop = null, planFrom = null, planTo = null, userLocation = null, message = "Saved choices cleared.")
+        }
+    }
+
     private suspend fun pollOnce(codes: List<String>) {
+        if (!_state.value.busesEnabled) return
         _state.update { it.copy(loadingLive = true) }
         val limit = Semaphore(4)
         val results = coroutineScope {
@@ -172,6 +238,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.awaitAll()
         }
+        if (!_state.value.busesEnabled) return
         val now = System.currentTimeMillis()
         var failed = 0
         var firstError: Throwable? = null
@@ -196,7 +263,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun pollArrivals() {
         _state.map { it.etaRoutes }.distinctUntilChanged().collectLatest { codes ->
-            while (codes.isNotEmpty()) {
+            while (codes.isNotEmpty() && _state.value.busesEnabled) {
                 for (code in codes) {
                     val rows = try {
                         repository.etas(code)
@@ -221,12 +288,13 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(filter = code, selectedBus = null, selectedStop = null, etaRoutes = emptySet(), following = false) }
 
     fun selectBus(bus: TrackedBus) = _state.update {
-        it.copy(selectedBus = busKey(bus), selectedStop = null, etaRoutes = setOf(bus.routeCode), following = false)
+        it.copy(selectedBus = busKey(bus), selectedStop = null, selectedFlight = null, etaRoutes = setOf(bus.routeCode), following = false)
     }
 
     fun selectStop(code: String) = _state.update { s ->
         s.copy(
             selectedStop = code,
+            selectedFlight = null,
             selectedBus = null,
             following = false,
             etaRoutes = s.routesServing(code).map { it.code }.toSet(),
@@ -234,7 +302,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearSelection() =
-        _state.update { it.copy(selectedBus = null, selectedStop = null, etaRoutes = emptySet(), following = false) }
+        _state.update { it.copy(selectedBus = null, selectedStop = null, selectedFlight = null, etaRoutes = emptySet(), following = false) }
 
     fun watchArrivals(codes: Set<String>) = _state.update { it.copy(etaRoutes = codes) }
 
