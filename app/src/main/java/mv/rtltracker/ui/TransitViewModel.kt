@@ -399,6 +399,13 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         route.stops.firstOrNull()?.let { focus(it.position) }
     }
 
+    /** Moves the live map to any point, such as an island. */
+    fun showPlace(position: GeoPoint2) {
+        _state.update { it.copy(filter = null) }
+        clearSelection()
+        focus(position)
+    }
+
     fun showBusOnMap(bus: TrackedBus) {
         _state.update { it.copy(filter = bus.routeCode) }
         selectBus(bus)

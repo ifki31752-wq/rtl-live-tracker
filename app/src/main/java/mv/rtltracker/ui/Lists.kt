@@ -103,7 +103,7 @@ private fun activeText(state: UiState, route: Route, now: Long): String {
 }
 
 @Composable
-fun RoutesScreen(state: UiState, vm: TransitViewModel, onRoute: (String) -> Unit) {
+fun RoutesScreen(state: UiState, vm: TransitViewModel, onRoute: (String) -> Unit, onStops: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val now by rememberNow()
     val q = query.trim()
@@ -113,6 +113,7 @@ fun RoutesScreen(state: UiState, vm: TransitViewModel, onRoute: (String) -> Unit
     Column(Modifier.fillMaxSize()) {
         Header("Routes")
         SearchField(query, "Route number, name or stop") { query = it }
+        OutlinedButton(onClick = onStops, modifier = Modifier.padding(16.dp, 4.dp)) { Text("All bus stops and nearby") }
         LoadState(state, vm)
         LazyColumn(Modifier.fillMaxSize()) {
             items(routes, key = { it.code }) { route ->
@@ -126,7 +127,7 @@ fun RoutesScreen(state: UiState, vm: TransitViewModel, onRoute: (String) -> Unit
                     trailingContent = {
                         FavouriteButton(route.code in state.favouriteRoutes) { vm.toggleFavouriteRoute(route.code) }
                     },
-                    modifier = Modifier.clickable { onRoute(route.code) },
+                    modifier = Modifier.appear(0).clickable { onRoute(route.code) },
                 )
             }
             item {

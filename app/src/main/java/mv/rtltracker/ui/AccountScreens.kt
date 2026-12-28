@@ -4,7 +4,15 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import mv.rtltracker.core.Islands
 import mv.rtltracker.data.Notifier
 
 const val DISCLAIMER =
@@ -87,7 +96,7 @@ fun AuthScreen(account: AccountViewModel, state: AccountState, onDone: () -> Uni
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("RTL Live Tracker", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Dhoni Maldives", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Text(
             when (mode) { "up" -> "Create an account"; "reset" -> "Reset your password"; else -> "Sign in" },
             style = MaterialTheme.typography.titleLarge,
@@ -161,6 +170,8 @@ fun MoreScreen(
     onSignIn: () -> Unit,
     onLegal: (String) -> Unit,
     onMessages: () -> Unit,
+    islandState: IslandState,
+    islands: IslandViewModel,
 ) {
     val context = LocalContext.current
     var deleting by remember { mutableStateOf(false) }
@@ -185,7 +196,8 @@ fun MoreScreen(
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("More")
+        ProfileHeader(accountState.email, islandState, state.favouriteRoutes.size + state.favouriteStops.size)
+        Passport(islandState)
         if (accountState.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         accountState.message?.let { Text(it, color = Warning, modifier = Modifier.padding(16.dp)) }
 
@@ -256,7 +268,7 @@ fun MoreScreen(
             },
         )
         TextButton(onClick = { collected = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("What is collected about me") }
-        TextButton(onClick = vm::clearLocalData, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear favourites and saved choices") }
+        TextButton(onClick = { vm.clearLocalData(); islands.clear() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear favourites and saved choices") }
 
         SectionTitle("Data sources")
         ListItem(
@@ -325,5 +337,43 @@ fun LegalScreen(id: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Header(LEGAL_DOCS.firstOrNull { it.first == id }?.second ?: "Legal", onBack)
         Text(text, Modifier.verticalScroll(rememberScrollState()).padding(16.dp))
+    }
+}
+
+@Composable
+private fun ProfileHeader(email: String?, islands: IslandState, favourites: Int) {
+    WaveHeader(email?.substringBefore('@') ?: "Guest traveller", Islands.rank(islands.visited.size)) {
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Teal, Coral))),
+                contentAlignment = Alignment.Center,
+            ) { Text((email ?: "D").take(1).uppercase(), style = MaterialTheme.typography.headlineMedium, color = DeepSea) }
+            for ((value, label) in listOf(islands.visited.size to "visited", islands.saved.size to "saved", favourites to "favourites")) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("$value", style = MaterialTheme.typography.titleLarge)
+                    Text(label, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/** Progress by atoll, kept on this phone only. */
+@Composable
+private fun Passport(islands: IslandState) {
+    if (islands.visited.isEmpty()) {
+        Text("Mark islands as visited to fill your island passport.", Modifier.padding(16.dp))
+        return
+    }
+    SectionTitle("Island passport")
+    val byAtoll = islands.islands.filter { it.atoll.isNotEmpty() }.groupBy { it.atoll }
+    for ((atoll, all) in byAtoll.entries.sortedBy { it.key }) {
+        val done = all.count { it.id in islands.visited }
+        if (done == 0) continue
+        val progress by animateFloatAsState(done.toFloat() / all.size, tween(900), label = "atoll")
+        Column(Modifier.padding(16.dp, 4.dp)) {
+            Text("$atoll · $done of ${all.size}")
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        }
     }
 }

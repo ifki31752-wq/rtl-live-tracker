@@ -1,9 +1,10 @@
+<!-- A dhoni, the Maldivian sailing boat, on lagoon waves. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#8B5CF6"
-        android:pathData="M36,32 h36 a6,6 0 0 1 6,6 v30 a4,4 0 0 1 -4,4 h-40 a4,4 0 0 1 -4,-4 v-30 a6,6 0 0 1 6,-6 z" />
-    <path android:fillColor="#0B0B10" android:pathData="M36,40 h36 v15 h-36 z" />
-    <path android:fillColor="#3B82F6"
-        android:pathData="M41,69 a6,6 0 1 0 0.1,0 z M67,69 a6,6 0 1 0 0.1,0 z" />
+    <path android:fillColor="#FF7A66" android:pathData="M56,24 C70,34 77,48 76,62 L56,62 Z" />
+    <path android:fillColor="#F5C97B" android:pathData="M52,32 C44,42 38,52 36,62 L52,62 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M28,66 L82,66 C79,75 71,79 56,79 C41,79 32,75 28,66 Z" />
+    <path android:strokeColor="#14D3C0" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M28,85 q7,-6 13,0 t13,0 t13,0 t13,0" />
 </vector>

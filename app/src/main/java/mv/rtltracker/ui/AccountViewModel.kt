@@ -14,7 +14,7 @@ import mv.rtltracker.data.AuthRepository
 import mv.rtltracker.data.SessionStore
 import java.io.IOException
 
-const val POLICY_VERSION = "2026-12-28.2"
+const val POLICY_VERSION = "2026-12-29"
 
 data class AccountState(
     val configured: Boolean = false,

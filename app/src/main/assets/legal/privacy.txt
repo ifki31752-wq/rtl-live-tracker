@@ -1,4 +1,4 @@
-Version 2026-12-28.2. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+Version 2026-12-29. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
 
 This app is an independent personal project. It is not run by RTL, MTCC or the Government of Maldives.
 
@@ -12,6 +12,7 @@ WHAT IS COLLECTED
 - Favourites and settings: stored on your phone only.
 
 OTHER SERVICES
+Saved and visited islands stay on your phone. Opening an island asks Open-Meteo for that island's weather. Directions opens the maps app you choose.
 Map, bus and flight requests go directly from your phone to those services, which can see your IP address. See Third-Party Services.
 
 PURPOSE

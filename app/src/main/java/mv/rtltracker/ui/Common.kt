@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
 import mv.rtltracker.core.Route
 
 fun routeColorInt(hex: String?): Int =
-    runCatching { android.graphics.Color.parseColor(hex) }.getOrDefault(0xFF8B5CF6.toInt())
+    runCatching { android.graphics.Color.parseColor(hex) }.getOrDefault(0xFF14D3C0.toInt())
 
 @Composable
 fun RouteBadge(route: Route) {

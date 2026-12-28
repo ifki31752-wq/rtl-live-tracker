@@ -1,5 +1,16 @@
 package mv.rtltracker.ui
 
+import android.net.Uri
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.draw.scale
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -8,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -45,7 +55,10 @@ fun AppRoot(
     vm: TransitViewModel = viewModel(),
     account: AccountViewModel = viewModel(),
     community: CommunityViewModel = viewModel(),
+    islands: IslandViewModel = viewModel(),
 ) {
+    val islandState by islands.state.collectAsStateWithLifecycle()
+    var splash by rememberSaveable { mutableStateOf(true) }
     val communityState by community.state.collectAsStateWithLifecycle()
     val accountState by account.state.collectAsStateWithLifecycle()
     val start = remember { if (account.onboarded) "map" else "auth" }
@@ -88,10 +101,15 @@ fun AppRoot(
     val tabs = listOf(
         Triple("map", "Map", Icons.Filled.Map),
         Triple("routes", "Routes", Icons.Filled.DirectionsBus),
-        Triple("stops", "Stops", Icons.Filled.Place),
+        Triple("islands", "Islands", Icons.Filled.Place),
         Triple("plan", "Plan", Icons.Filled.Directions),
-        Triple("more", "More", Icons.Filled.MoreHoriz),
+        Triple("more", "Me", Icons.Filled.Person),
     )
+
+    if (splash) {
+        Splash { splash = false }
+        return
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -104,7 +122,15 @@ fun AppRoot(
                             if (route != "map") vm.clearSelection()
                             tab(route)
                         },
-                        icon = { Icon(icon, contentDescription = null) },
+                        icon = {
+                            val on = current == route
+                            val grow by animateFloatAsState(
+                                if (on) 1.25f else 1f,
+                                spring(dampingRatio = Spring.DampingRatioHighBouncy, stiffness = Spring.StiffnessLow),
+                                label = "tab",
+                            )
+                            Icon(icon, contentDescription = null, modifier = Modifier.scale(grow))
+                        },
                         label = { Text(label) },
                     )
                 }
@@ -115,17 +141,29 @@ fun AppRoot(
             navController = nav,
             startDestination = start,
             modifier = Modifier.padding(padding).consumeWindowInsets(padding),
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
+            enterTransition = { fadeIn(tween(260)) + slideInHorizontally(tween(320)) { it / 6 } + scaleIn(tween(320), initialScale = 0.96f) },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(260)) + slideInHorizontally(tween(320)) { -it / 6 } },
+            popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(240)) { it / 6 } },
         ) {
             composable("map") {
                 MapScreen(state, vm, onStopDetails = { nav.navigate("stop/$it") })
             }
             composable("routes") {
-                RoutesScreen(state, vm, onRoute = { nav.navigate("route/$it") })
+                RoutesScreen(state, vm, onRoute = { nav.navigate("route/$it") }, onStops = { nav.navigate("stops") })
             }
             composable("stops") {
                 StopsScreen(state, vm, onStop = { nav.navigate("stop/$it") })
+            }
+            composable("islands") {
+                IslandsScreen(islandState, state.userLocation, onIsland = { nav.navigate("island/${Uri.encode(it)}") })
+            }
+            composable("island/{id}") { back ->
+                IslandScreen(
+                    islandState, islands, back.arguments?.getString("id").orEmpty(), state.userLocation,
+                    onBack = { nav.popBackStack() },
+                    onShowMap = { vm.showPlace(it); tab("map") },
+                )
             }
             composable("auth") {
                 AuthScreen(
@@ -143,6 +181,8 @@ fun AppRoot(
                     onSignIn = { nav.navigate("auth") },
                     onLegal = { nav.navigate("legal/$it") },
                     onMessages = { nav.navigate("messages") },
+                    islandState = islandState,
+                    islands = islands,
                 )
             }
             composable("messages") {

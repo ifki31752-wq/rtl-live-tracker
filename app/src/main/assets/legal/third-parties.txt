@@ -1,8 +1,9 @@
-Version 2026-12-28.2. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+Version 2026-12-29. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
 
 - RTL (Raajje Transport Link): bus routes, stops, positions, estimates.
 - OpenFreeMap, OpenMapTiles, OpenStreetMap: map.
 - adsb.lol: aircraft positions.
+- Open-Meteo: weather and wave forecasts (CC BY 4.0, non-commercial use). The app sends the chosen island's position, not yours.
 - Supabase: accounts, messaging and usage counts, only if switched on.
 - GitHub: source code, builds and downloads.
 

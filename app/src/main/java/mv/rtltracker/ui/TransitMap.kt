@@ -99,9 +99,9 @@ private class MapController(context: Context) {
         m.uiSettings.isLogoEnabled = false
         m.uiSettings.isAttributionEnabled = false
         m.uiSettings.setCompassMargins(0, (150 * density).toInt(), (12 * density).toInt(), 0)
-        m.setMinZoomPreference(11.0)
+        m.setMinZoomPreference(5.5)
         m.setMaxZoomPreference(19.0)
-        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(4.27, 73.60, 4.13, 73.45))
+        m.setLatLngBoundsForCameraTarget(LatLngBounds.from(7.2, 74.0, -0.9, 72.4))
         m.cameraPosition = Camera.position ?: CameraPosition.Builder()
             .target(LatLng(4.1755, 73.5093)).zoom(14.8).tilt(TILT_3D).bearing(-20.0).build()
         m.addOnCameraMoveStartedListener { reason ->
@@ -129,7 +129,7 @@ private class MapController(context: Context) {
             buildings.setSourceLayer("building")
             buildings.setMinZoom(13.5f)
             buildings.setProperties(
-                PropertyFactory.fillExtrusionColor(0xFF2A2740.toInt()),
+                PropertyFactory.fillExtrusionColor(0xFF12343F.toInt()),
                 PropertyFactory.fillExtrusionHeight(
                     Expression.coalesce(Expression.get("render_height"), Expression.literal(8)),
                 ),
@@ -160,7 +160,7 @@ private class MapController(context: Context) {
         )
         s.addLayer(
             CircleLayer("rtl-user-dot", "rtl-user").withProperties(
-                PropertyFactory.circleColor(0xFF3B82F6.toInt()),
+                PropertyFactory.circleColor(0xFFFF7A66.toInt()),
                 PropertyFactory.circleRadius(8f),
                 PropertyFactory.circleStrokeColor(0xFFFFFFFF.toInt()),
                 PropertyFactory.circleStrokeWidth(3f),
@@ -264,7 +264,7 @@ private class MapController(context: Context) {
             val alert = stop.code == state.alertStop
             Feature.fromGeometry(stop.position.point()).apply {
                 addStringProperty("id", stop.code)
-                addStringProperty("color", if (alert) "#FBBF24" else if (selected) "#8B5CF6" else "#9CA3AF")
+                addStringProperty("color", if (alert) "#FBBF24" else if (selected) "#14D3C0" else "#9CA3AF")
                 addNumberProperty("radius", if (selected || alert) 9 else 4)
             }
         }

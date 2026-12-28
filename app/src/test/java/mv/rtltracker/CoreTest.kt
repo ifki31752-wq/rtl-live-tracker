@@ -161,3 +161,38 @@ class CommunityTest {
         org.junit.Assert.assertTrue(mv.rtltracker.core.Community.switches("nonsense").isEmpty())
     }
 }
+
+class IslandTest {
+    private val json = """[{"n":"A","d":"","a":"North","y":4.1,"x":73.5,"l":500,"w":300,"p":0,"t":false,"c":{"school":1},"s":[]},
+        {"n":"B","d":"","a":"North","y":4.3,"x":73.5,"l":500,"w":300,"p":0,"t":false,"c":{"hotel":2,"mosque":1,"resort":1},"s":[{"k":"hotel","n":"H","y":4.3,"x":73.5}]}]"""
+
+    @org.junit.Test
+    fun parsesAndClassifies() {
+        val list = mv.rtltracker.core.Islands.parse(json)
+        org.junit.Assert.assertEquals(listOf(mv.rtltracker.core.IslandKind.LOCAL, mv.rtltracker.core.IslandKind.RESORT), list.map { it.kind })
+        org.junit.Assert.assertEquals("H", list[1].places.single().name)
+    }
+
+    @org.junit.Test
+    fun ferriesNearEitherEnd() {
+        val island = mv.rtltracker.core.Islands.parse(json)[0]
+        val ferries = mv.rtltracker.core.Islands.ferries("""[{"n":"Line","g":[[4.2,73.6],[4.1001,73.5]]},{"n":"Far","g":[[5,73],[5.1,73]]}]""")
+        org.junit.Assert.assertEquals(listOf("Line"), mv.rtltracker.core.Islands.ferriesAt(island, ferries))
+    }
+
+    @org.junit.Test
+    fun weatherAndSea() {
+        val w = mv.rtltracker.core.Islands.weather(
+            """{"current":{"temperature_2m":29.4,"wind_speed_10m":12,"wind_direction_10m":270,"weather_code":2},
+               "daily":{"time":["2026-12-29"],"temperature_2m_max":[31],"temperature_2m_min":[27],"sunrise":["2026-12-29T06:07"],"sunset":["2026-12-29T18:05"]}}""",
+        )!!
+        org.junit.Assert.assertEquals("06:07", w.days.single().sunrise)
+        org.junit.Assert.assertNull(mv.rtltracker.core.Islands.sea("""{"current":{"wave_height":null}}"""))
+    }
+
+    @org.junit.Test
+    fun shippedDataLoads() {
+        val file = java.io.File(System.getProperty("islands") ?: "src/main/assets/islands.json")
+        if (file.exists()) org.junit.Assert.assertTrue(mv.rtltracker.core.Islands.parse(file.readText()).size > 500)
+    }
+}
