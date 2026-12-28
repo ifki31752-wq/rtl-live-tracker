@@ -1,0 +1,23 @@
+name: Build iPhone app
+on:
+  workflow_dispatch:
+  push:
+    paths: [ios/**, app/src/main/assets/**, .github/workflows/ios.yml]
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: cd ios && xcodegen generate
+      - run: |
+          cd ios
+          xcodebuild -project Dhoni.xcodeproj -scheme Dhoni -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build \
+            | grep -E "error:|warning: unre|BUILD" ; test ${PIPESTATUS[0]} -eq 0
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Dhoni.app Payload/
+          zip -qr Dhoni-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dhoni-iphone-ipa
+          path: ios/Dhoni-unsigned.ipa
