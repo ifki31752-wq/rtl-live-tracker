@@ -133,3 +133,31 @@ class FlightTest {
         assertEquals(east.first(), east.last())
     }
 }
+
+class CommunityTest {
+    @org.junit.Test
+    fun handlesAreCleanedAndChecked() {
+        org.junit.Assert.assertEquals("ali_7", mv.rtltracker.core.Community.cleanHandle(" @Ali_7 "))
+        org.junit.Assert.assertFalse(mv.rtltracker.core.Community.validHandle("a/b"))
+        org.junit.Assert.assertFalse(mv.rtltracker.core.Community.validHandle("ab"))
+    }
+
+    @org.junit.Test
+    fun latestMessagePerPerson() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"id":3,"other":"bob","mine":true,"body":"c","created_at":"x"},
+               {"id":2,"other":"amy","mine":false,"body":"b","created_at":"x"},
+               {"id":1,"other":"bob","mine":false,"body":"a","created_at":"x"},
+               {"id":4,"other":null,"mine":false,"body":"ghost"}]""",
+        )
+        val all = mv.rtltracker.core.Community.messages(json)
+        org.junit.Assert.assertEquals(3, all.size)
+        org.junit.Assert.assertEquals(listOf("c", "b"), mv.rtltracker.core.Community.conversations(all).map { it.body })
+    }
+
+    @org.junit.Test
+    fun switchesDefaultOnWhenUnreadable() {
+        org.junit.Assert.assertEquals(mapOf("buses" to false), mv.rtltracker.core.Community.switches("""[{"key":"buses","enabled":false}]"""))
+        org.junit.Assert.assertTrue(mv.rtltracker.core.Community.switches("nonsense").isEmpty())
+    }
+}

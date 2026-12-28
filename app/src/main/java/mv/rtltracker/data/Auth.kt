@@ -149,11 +149,30 @@ class AuthRepository(private val store: SessionStore) {
         }
     }
 
-    suspend fun export(): String = authorised { token ->
-        val user = call("GET", "/auth/v1/user", token = token)
-        val consents = call("GET", "/rest/v1/consents?select=*", token = token)
-        JsonObject(mapOf("account" to user, "consents" to consents)).toString()
+    /** A database function, run as the signed-in user. */
+    suspend fun rpc(name: String, args: Map<String, JsonElement> = emptyMap()): JsonElement =
+        authorised { call("POST", "/rest/v1/rpc/$name", JsonObject(args), it) }
+
+    suspend fun rows(table: String): JsonElement =
+        authorised { call("GET", "/rest/v1/$table?select=*", token = it) }
+
+    /** Sent without any user token, so the server cannot link it to an account. */
+    suspend fun countAnonymously(event: String, appVersion: String) {
+        call("POST", "/rest/v1/rpc/count_event", obj("event" to event, "app_version" to appVersion))
     }
+
+    suspend fun publicConfig(): String = call("GET", "/rest/v1/app_config?select=*").toString()
+
+    suspend fun export(): String = JsonObject(
+        mapOf(
+            "account" to authorised { call("GET", "/auth/v1/user", token = it) },
+            "consents" to rows("consents"),
+            "choices" to rows("consent_choices"),
+            "profile" to rows("profiles"),
+            "messages" to rpc("my_messages"),
+            "blocked" to rpc("my_blocks"),
+        ),
+    ).toString()
 
     /** Re-checks the password, then removes the account and its consent records on the server. */
     suspend fun deleteAccount(password: String) {

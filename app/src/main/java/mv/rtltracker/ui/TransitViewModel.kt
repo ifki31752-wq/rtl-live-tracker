@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import mv.rtltracker.core.Alerts
 import mv.rtltracker.core.BusTracker
+import mv.rtltracker.core.Community
 import mv.rtltracker.core.EtaRow
 import mv.rtltracker.core.Flight
 import mv.rtltracker.data.FlightRepository
@@ -28,7 +29,11 @@ import mv.rtltracker.core.GeoPoint2
 import mv.rtltracker.core.Route
 import mv.rtltracker.core.Stop
 import mv.rtltracker.core.TrackedBus
+import mv.rtltracker.data.Analytics
 import mv.rtltracker.data.AppDatabase
+import mv.rtltracker.data.AuthRepository
+import mv.rtltracker.data.Notifier
+import mv.rtltracker.data.SessionStore
 import mv.rtltracker.data.LocationProvider
 import mv.rtltracker.data.RtlApi
 import mv.rtltracker.data.Routes
@@ -77,6 +82,13 @@ data class UiState(
     val flights: List<Flight> = emptyList(),
     val flightStatus: String? = null,
     val selectedFlight: String? = null,
+    /** False when an administrator has switched the source off for everyone. */
+    val busesAllowed: Boolean = true,
+    val flightsAllowed: Boolean = true,
+    val messagingAllowed: Boolean = true,
+    val analyticsAvailable: Boolean = false,
+    val analyticsOn: Boolean = false,
+    val notificationsOn: Boolean = false,
 ) {
     fun route(code: String) = routes.firstOrNull { it.code == code }
 
@@ -104,19 +116,69 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("rider", Context.MODE_PRIVATE)
     private val announced = mutableSetOf<String>()
 
+    private val analytics = Analytics(app)
+    private val auth = AuthRepository(SessionStore(app))
+
     private val _state = MutableStateFlow(
         UiState(
             favouriteRoutes = prefs.getStringSet("routes", emptySet()).orEmpty().toSet(),
             favouriteStops = prefs.getStringSet("stops", emptySet()).orEmpty().toSet(),
             threeD = prefs.getBoolean("threeD", true),
-            busesEnabled = prefs.getBoolean("buses", true),
-            flightsEnabled = prefs.getBoolean("flights", true),
+            busesEnabled = prefs.getBoolean("buses", true) && prefs.getBoolean("busesAllowed", true),
+            flightsEnabled = prefs.getBoolean("flights", true) && prefs.getBoolean("flightsAllowed", true),
+            busesAllowed = prefs.getBoolean("busesAllowed", true),
+            flightsAllowed = prefs.getBoolean("flightsAllowed", true),
+            messagingAllowed = prefs.getBoolean("messagingAllowed", true),
+            analyticsAvailable = analytics.available,
+            analyticsOn = analytics.enabled,
+            notificationsOn = prefs.getBoolean("notifications", false),
         ),
     )
     val state = _state.asStateFlow()
 
     init {
+        analytics.watchCrashes()
+        analytics.count("app_open")
         loadRoutes()
+    }
+
+    fun visited(screen: String) = analytics.count(screen)
+
+    fun setAnalytics(on: Boolean) {
+        analytics.setEnabled(on)
+        _state.update { it.copy(analyticsOn = on) }
+    }
+
+    fun setNotifications(on: Boolean) {
+        prefs.edit().putBoolean("notifications", on).apply()
+        _state.update { it.copy(notificationsOn = on) }
+    }
+
+    /** Administrator switches, checked while the app is visible. The last answer is remembered. */
+    suspend fun pollConfig() {
+        if (!auth.configured) return
+        while (true) {
+            try {
+                applySwitches(Community.switches(auth.publicConfig()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the last known switches.
+            }
+            delay(300_000)
+        }
+    }
+
+    private fun applySwitches(switches: Map<String, Boolean>) {
+        val buses = switches["buses"] ?: true
+        val flights = switches["flights"] ?: true
+        val messaging = switches["messaging"] ?: true
+        val before = _state.value
+        prefs.edit().putBoolean("busesAllowed", buses).putBoolean("flightsAllowed", flights)
+            .putBoolean("messagingAllowed", messaging).apply()
+        _state.update { it.copy(busesAllowed = buses, flightsAllowed = flights, messagingAllowed = messaging) }
+        if (buses != before.busesAllowed) applyBuses()
+        if (flights != before.flightsAllowed) applyFlights()
     }
 
     fun loadRoutes() {
@@ -183,6 +245,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    analytics.count("flight_error")
                     _state.update { it.copy(flights = emptyList(), flightStatus = "Flight data unavailable") }
                 }
                 delay(10_000)
@@ -191,6 +254,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFlights() = _state.update {
+        if (!it.showFlights) analytics.count("flights_on")
         it.copy(showFlights = !it.showFlights, flights = emptyList(), selectedFlight = null, flightStatus = "Loading flights…")
     }
 
@@ -200,6 +264,11 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBusesEnabled(on: Boolean) {
         prefs.edit().putBoolean("buses", on).apply()
+        applyBuses()
+    }
+
+    private fun applyBuses() {
+        val on = prefs.getBoolean("buses", true) && _state.value.busesAllowed
         // Cached routes stay; live requests stop and positions are removed.
         _state.update { it.copy(busesEnabled = on, buses = emptyList(), etaRoutes = emptySet(), lastLiveAt = null, liveError = null) }
         if (on) { loadRoutes() }
@@ -207,6 +276,11 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setFlightsEnabled(on: Boolean) {
         prefs.edit().putBoolean("flights", on).apply()
+        applyFlights()
+    }
+
+    private fun applyFlights() {
+        val on = prefs.getBoolean("flights", true) && _state.value.flightsAllowed
         _state.update { it.copy(flightsEnabled = on, showFlights = it.showFlights && on, flights = emptyList(), selectedFlight = null) }
     }
 
@@ -246,6 +320,7 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { tracker.update(code, it, now) }
                 .onFailure { failed++; if (firstError == null) firstError = it }
         }
+        if (failed > 0) analytics.count("bus_error")
         val error = firstError?.let {
             if (failed == codes.size) TransitRepository.describe(it)
             else "$failed of ${codes.size} routes did not respond."
@@ -358,9 +433,9 @@ class TransitViewModel(app: Application) : AndroidViewModel(app) {
         } ?: return
         announced += busKey(bus)
         val number = s.route(bus.routeCode)?.number.orEmpty()
-        _state.update {
-            it.copy(message = "$number bus ${bus.id} is near ${stop.name}", alertCount = it.alertCount + 1)
-        }
+        val text = "$number bus ${bus.id} is near ${stop.name}"
+        _state.update { it.copy(message = text, alertCount = it.alertCount + 1) }
+        if (s.notificationsOn) Notifier.show(getApplication(), text)
     }
 
     fun toggleAlert(stopCode: String) {

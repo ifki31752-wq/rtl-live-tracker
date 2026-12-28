@@ -1,5 +1,19 @@
-Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+Version 2026-12-28.2. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
 
-The app has no messaging, posting or public profiles, so users cannot contact each other through it. Blocking and reporting tools are therefore not provided. If such features are added, moderation and reporting must come first.
+Messaging is optional. By choosing a public name you agree to these rules.
 
-When reporting problems on the public project page, be respectful and do not share other people's personal information.
+- Be respectful. No harassment, threats or hate.
+- No spam, scams or advertising.
+- No sexual content, and nothing that endangers children.
+- Do not share other people's private information.
+- Do not impersonate anyone, including RTL, MTCC or government staff.
+
+TOOLS
+- Block: stops messages between you and that person.
+- Report a message: tap it. A moderator receives a copy of that one message and your reason.
+- Report a user: from the conversation screen.
+
+MODERATION
+A moderator may remove a reported message or restrict an account from messaging. Review is by one independent developer and may not be quick. In an emergency contact the police, not this app.
+
+[LAWYER] Confirm duties for user content, appeals and minimum age.

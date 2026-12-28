@@ -6,7 +6,8 @@ Kotlin, Jetpack Compose, Material 3, OpenStreetMap (MapLibre, OpenFreeMap dark s
 **Status:** builds on GitHub Actions; core logic is unit tested.
 
 **Features:** live bus map (3D or 2D), follow a bus, share a position, trip planner with one change,
-favourite routes and stops, approaching-bus alert (only while the app is open), walking directions.
+favourite routes and stops, approaching-bus alert and notification (only while the app is open), walking directions,
+aircraft layer, optional accounts, text messaging with block and report, opt-in anonymous usage counts.
 
 ## Get the APK with GitHub (no computer setup)
 1. Create a GitHub repository and upload this whole folder, including the hidden `.github` folder.
@@ -19,7 +20,7 @@ If the build is red, copy the error from the log and send it back to be fixed.
 ## Or build in Android Studio
 1. Install a current Android Studio and open this folder.
 2. Let Gradle sync (JDK 17 or newer; Android SDK 35).
-3. Press Run, or `./gradlew assembleRelease`. Output: `app/build/outputs/apk/debug/app-debug.apk`.
+3. Press Run, or `./gradlew assembleRelease`. Output: `app/build/outputs/apk/release/app-release.apk`.
 
 No API key or account is needed for the map or the bus data.
 
@@ -41,12 +42,18 @@ No API key or account is needed for the map or the bus data.
 
 See `DATA_SOURCES.md` for the data investigation and MTCC permission.
 
-## Accounts (optional)
+## Accounts, messaging and admin (optional)
 1. Create a free project at supabase.com.
-2. SQL Editor: run `supabase/001_accounts.sql`.
+2. SQL Editor: run `supabase/001_accounts.sql`, then `supabase/002_community_admin.sql`.
 3. Put the project URL and publishable key in `gradle.properties` and `docs/config.js`. Never use the secret key.
-4. Authentication settings: minimum password length 8; add `{{ .Token }}` to the "Reset password" email template.
+4. Authentication settings: confirm email on; minimum password length 8; review rate limits; add `{{ .Token }}` to the "Reset password" email template.
 5. The built-in email sender is very limited; set up custom SMTP before others register.
+6. Host `docs/` (for example GitHub Pages).
+7. Make yourself admin: register in the app, then in the SQL Editor run
+   `insert into public.admins select id from auth.users where email = 'YOUR_EMAIL';`
+   and sign in at `docs/admin.html`. Turn on multi-factor sign-in for your Supabase and GitHub logins.
+
+Database tests (local Postgres only, never against Supabase): `sh supabase/tests/run.sh`.
 
 ## Flights
 Aircraft within 100 NM of Velana from adsb.lol (ODbL). Coverage depends on volunteer receivers. Not for navigation.

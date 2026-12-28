@@ -1,10 +1,13 @@
-Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+Version 2026-12-28.2. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
 
 PROTECTIONS
 - Connections use HTTPS.
 - Passwords are hashed by the account provider and never stored by the app.
 - Session tokens are encrypted with the Android Keystore.
-- Database row rules let each user read only their own records.
+- Database row rules let each user read only their own records and conversations.
+- Message and report limits to slow spam.
+- Administrator functions check the role on the server and are logged.
+- Messages are not end-to-end encrypted.
 - No secret key is included in the app.
 
 IF A BREACH HAPPENS

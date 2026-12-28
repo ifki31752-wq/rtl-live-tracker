@@ -41,7 +41,12 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
 
 @Composable
-fun AppRoot(vm: TransitViewModel = viewModel(), account: AccountViewModel = viewModel()) {
+fun AppRoot(
+    vm: TransitViewModel = viewModel(),
+    account: AccountViewModel = viewModel(),
+    community: CommunityViewModel = viewModel(),
+) {
+    val communityState by community.state.collectAsStateWithLifecycle()
     val accountState by account.state.collectAsStateWithLifecycle()
     val start = remember { if (account.onboarded) "map" else "auth" }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -57,6 +62,7 @@ fun AppRoot(vm: TransitViewModel = viewModel(), account: AccountViewModel = view
             launch { vm.pollPositions() }
             launch { vm.pollArrivals() }
             launch { vm.pollFlights() }
+            launch { vm.pollConfig() }
         }
     }
     LaunchedEffect(state.message) {
@@ -65,6 +71,8 @@ fun AppRoot(vm: TransitViewModel = viewModel(), account: AccountViewModel = view
         if (result == SnackbarResult.ActionPerformed) openAppSettings(context)
         vm.messageShown()
     }
+
+    LaunchedEffect(current) { if (current in setOf("map", "routes", "stops", "plan")) vm.visited(current) }
 
     val view = LocalView.current
     var buzzed by rememberSaveable { mutableIntStateOf(0) }
@@ -130,7 +138,23 @@ fun AppRoot(vm: TransitViewModel = viewModel(), account: AccountViewModel = view
                 )
             }
             composable("more") {
-                MoreScreen(state, vm, accountState, account, onSignIn = { nav.navigate("auth") }, onLegal = { nav.navigate("legal/$it") })
+                MoreScreen(
+                    state, vm, accountState, account, community,
+                    onSignIn = { nav.navigate("auth") },
+                    onLegal = { nav.navigate("legal/$it") },
+                    onMessages = { nav.navigate("messages") },
+                )
+            }
+            composable("messages") {
+                MessagesScreen(
+                    community, communityState, accountState.email != null,
+                    onBack = { nav.popBackStack() },
+                    onChat = { nav.navigate("chat/$it") },
+                    onLegal = { nav.navigate("legal/$it") },
+                )
+            }
+            composable("chat/{handle}") { back ->
+                ChatScreen(community, communityState, back.arguments?.getString("handle").orEmpty(), onBack = { nav.popBackStack() })
             }
             composable("legal/{id}") { back ->
                 LegalScreen(back.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() })

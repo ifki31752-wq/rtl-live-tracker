@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https:; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Admin</title>
+<style>
+body{font-family:sans-serif;background:#111;color:#eee;max-width:60rem;margin:auto;padding:1rem}
+button,input{font:inherit;padding:.5rem;margin:.15rem;border-radius:.4rem;border:1px solid #555;background:#222;color:#eee}
+button{cursor:pointer}
+table{border-collapse:collapse;width:100%;font-size:.85rem}
+td,th{border:1px solid #333;padding:.3rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+</style>
+<body>
+<h1>RTL Live Tracker admin</h1>
+<form id="login">
+  <input id="email" type="email" placeholder="Admin email" autocomplete="username" required>
+  <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+  <button>Sign in</button>
+</form>
+<div id="app" hidden>
+  <nav id="nav"></nav>
+  <div id="view" class="scroll"></div>
+</div>
+<p id="msg" role="status"></p>
+<script src="config.js"></script>
+<script>
+"use strict";
+// The server checks the administrator role on every call; this page only displays results.
+// All values are inserted with textContent, never as HTML. The token is kept in memory only.
+let token = null;
+const $ = id => document.getElementById(id);
+const say = text => { $("msg").textContent = text; };
+
+async function post(path, body) {
+  const headers = { apikey: window.SUPABASE_KEY, "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const r = await fetch(window.SUPABASE_URL + path, { method: "POST", headers, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((data && (data.message || data.msg || data.error_description)) || "Error " + r.status);
+  return data;
+}
+const rpc = (name, args) => post("/rest/v1/rpc/" + name, args);
+
+function el(tag, text) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text === null ? "" : String(text);
+  return node;
+}
+function button(label, action) {
+  const b = el("button", label);
+  b.onclick = () => run(action);
+  return b;
+}
+function table(title, rows, columns, actions) {
+  const box = el("section");
+  box.append(el("h2", title));
+  if (!rows.length) { box.append(el("p", "None.")); return box; }
+  const t = el("table"), head = el("tr");
+  columns.forEach(c => head.append(el("th", c)));
+  if (actions) head.append(el("th", "action"));
+  t.append(head);
+  rows.forEach(row => {
+    const tr = el("tr");
+    columns.forEach(c => tr.append(el("td", row[c])));
+    if (actions) { const td = el("td"); actions(row).forEach(a => td.append(a)); tr.append(td); }
+    t.append(tr);
+  });
+  box.append(t);
+  return box;
+}
+
+const views = {
+  async Reports() {
+    const rows = await rpc("admin_reports");
+    return [table("Reports", rows, ["id", "status", "reason", "message_copy", "reported", "created_at"], r => [
+      button("Resolve", () => resolve(r.id, "resolved", false)),
+      button("Dismiss", () => resolve(r.id, "dismissed", false)),
+      ...(r.message_id ? [button("Remove message", () => resolve(r.id, "resolved", true))] : []),
+      ...(r.reported ? [button("Restrict user", () => ban(r.reported, true))] : [])])];
+  },
+  async Users() {
+    const rows = await rpc("admin_users");
+    return [table("Users", rows, ["email", "handle", "banned", "created_at"], u =>
+      u.handle ? [button(u.banned ? "Unrestrict" : "Restrict", () => ban(u.id, !u.banned))] : [])];
+  },
+  async "Data sources"() {
+    const o = await rpc("admin_overview");
+    return [table("Switches (apply to every phone within about 5 minutes)", o.config, ["key", "enabled"], c => [
+      button(c.enabled ? "Switch off" : "Switch on", async () => {
+        if (!confirm((c.enabled ? "Switch off " : "Switch on ") + c.key + " for everyone?")) return;
+        await rpc("admin_set_config", { config_key: c.key, value: !c.enabled });
+        await show("Data sources");
+      })])];
+  },
+  async Monitoring() {
+    const o = await rpc("admin_overview");
+    return [table("Daily counts from riders who opted in (bus_error and flight_error show API trouble)", o.usage, ["day", "name", "app_version", "count"])];
+  },
+  async Records() {
+    const o = await rpc("admin_overview");
+    return [
+      table("Administrator actions", o.log, ["at", "action", "target"]),
+      table("Completed account deletions", o.deletions, ["completed_at", "account_ref"]),
+      table("Consent records", o.consents, ["at", "user_id", "purpose", "granted", "policy_version"])];
+  }
+};
+let current = "Reports";
+async function show(name) {
+  current = name;
+  $("view").replaceChildren(el("p", "Loading..."));
+  $("view").replaceChildren(...await views[name]());
+}
+async function resolve(id, status, remove) {
+  await rpc("admin_resolve", { report: id, new_status: status, remove_message: remove });
+  await show(current);
+}
+async function ban(who, value) {
+  if (!confirm(value ? "Restrict this account from messaging?" : "Lift the restriction?")) return;
+  await rpc("admin_set_banned", { who, value });
+  await show(current);
+}
+async function run(action) {
+  say("");
+  try { await action(); } catch (e) { say(e.message); }
+}
+function signOut() {
+  token = null;
+  $("view").replaceChildren();
+  $("app").hidden = true;
+  $("login").hidden = false;
+}
+
+if (!window.SUPABASE_URL) { $("login").hidden = true; say("Accounts are not switched on yet (see config.js)."); }
+Object.keys(views).forEach(name => $("nav").append(button(name, () => show(name))));
+$("nav").append(button("Sign out", async () => { await post("/auth/v1/logout").catch(() => {}); signOut(); }));
+$("login").onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    const session = await post("/auth/v1/token?grant_type=password", { email: $("email").value, password: $("password").value });
+    token = session.access_token;
+    $("password").value = "";
+    if (await rpc("is_admin") !== true) { signOut(); throw new Error("This account is not an administrator."); }
+    $("login").hidden = true;
+    $("app").hidden = false;
+    await show("Reports");
+  });
+};
+</script>
+</body>
+</html>

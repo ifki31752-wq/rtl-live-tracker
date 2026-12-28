@@ -1,5 +1,9 @@
 package mv.rtltracker.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import mv.rtltracker.data.Notifier
 
 const val DISCLAIMER =
     "This is an independent, non-commercial public transport information application. It is not an " +
@@ -152,13 +157,24 @@ fun MoreScreen(
     vm: TransitViewModel,
     accountState: AccountState,
     account: AccountViewModel,
+    community: CommunityViewModel,
     onSignIn: () -> Unit,
     onLegal: (String) -> Unit,
+    onMessages: () -> Unit,
 ) {
     val context = LocalContext.current
     var deleting by remember { mutableStateOf(false) }
     var password by remember { mutableStateOf("") }
     val locate = rememberLocateAction(vm, moveMap = false)
+    var collected by remember { mutableStateOf(false) }
+
+    fun notifications(on: Boolean) {
+        vm.setNotifications(on)
+        community.recordChoice("notifications", on)
+    }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) notifications(true) else vm.showMessage("Notifications are off. You can allow them in Android settings.")
+    }
 
     LaunchedEffect(accountState.export) {
         accountState.export?.let {
@@ -182,7 +198,12 @@ fun MoreScreen(
                 trailingContent = { Button(onClick = onSignIn) { Text("Sign in") } },
             )
         } else {
-            ListItem(headlineContent = { Text(email) }, supportingContent = { Text("Stored on the server: email, hashed password, consent record.") })
+            ListItem(headlineContent = { Text(email) }, supportingContent = { Text("Signed in") })
+            if (state.messagingAllowed) {
+                ListItem(headlineContent = { Text("Messages") }, modifier = Modifier.clickable(onClick = onMessages))
+            } else {
+                ListItem(headlineContent = { Text("Messages") }, supportingContent = { Text("Switched off by the administrator.") })
+            }
             Row(Modifier.padding(horizontal = 8.dp)) {
                 TextButton(onClick = account::export) { Text("Export my data") }
                 TextButton(onClick = account::signOut) { Text("Sign out") }
@@ -205,20 +226,48 @@ fun MoreScreen(
             TextButton(onClick = vm::forgetLocation, enabled = state.userLocation != null) { Text("Forget") }
             TextButton(onClick = { openAppSettings(context) }) { Text("Android permissions") }
         }
-        ListItem(headlineContent = { Text("Analytics and ads") }, supportingContent = { Text("None. No analytics, advertising or crash-reporting SDKs.") })
-        ListItem(headlineContent = { Text("Notifications") }, supportingContent = { Text("No push notifications. Stop alerts show only while the app is open.") })
+        ListItem(
+            headlineContent = { Text("Anonymous usage counts") },
+            supportingContent = {
+                Text(
+                    if (state.analyticsAvailable) "Optional. Which screens and errors happen, with no account or device ID. No ads."
+                    else "Not available in this build. Nothing is collected. No ads.",
+                )
+            },
+            trailingContent = {
+                Switch(
+                    state.analyticsOn && state.analyticsAvailable,
+                    { vm.setAnalytics(it); community.recordChoice("analytics", it) },
+                    enabled = state.analyticsAvailable,
+                )
+            },
+        )
+        ListItem(
+            headlineContent = { Text("Stop alert notifications") },
+            supportingContent = { Text("Sent by the app while it is open. There is no push service.") },
+            trailingContent = {
+                Switch(state.notificationsOn && Notifier.allowed(context), { on ->
+                    if (on && !Notifier.allowed(context) && Build.VERSION.SDK_INT >= 33) {
+                        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        notifications(on)
+                    }
+                })
+            },
+        )
+        TextButton(onClick = { collected = true }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("What is collected about me") }
         TextButton(onClick = vm::clearLocalData, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear favourites and saved choices") }
 
         SectionTitle("Data sources")
         ListItem(
             headlineContent = { Text("RTL bus data") },
-            supportingContent = { Text("Used without written MTCC permission so far.") },
-            trailingContent = { Switch(state.busesEnabled, { vm.setBusesEnabled(it) }) },
+            supportingContent = { Text(if (state.busesAllowed) "Used without written MTCC permission so far." else "Switched off by the administrator.") },
+            trailingContent = { Switch(state.busesEnabled, { vm.setBusesEnabled(it) }, enabled = state.busesAllowed) },
         )
         ListItem(
             headlineContent = { Text("Flight data (adsb.lol)") },
-            supportingContent = { Text("Community receivers, open data (ODbL).") },
-            trailingContent = { Switch(state.flightsEnabled, { vm.setFlightsEnabled(it) }) },
+            supportingContent = { Text(if (state.flightsAllowed) "Community receivers, open data (ODbL)." else "Switched off by the administrator.") },
+            trailingContent = { Switch(state.flightsEnabled, { vm.setFlightsEnabled(it) }, enabled = state.flightsAllowed) },
         )
 
         SectionTitle("Legal")
@@ -228,13 +277,30 @@ fun MoreScreen(
         Text(DISCLAIMER, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
     }
 
+    if (collected) {
+        AlertDialog(
+            onDismissRequest = { collected = false },
+            title = { Text("What is collected") },
+            text = {
+                Text(
+                    "On this phone: favourites, settings and cached timetables.\n\n" +
+                        "With an account, on the server: email, hashed password, consent choices, public name, " +
+                        "messages, blocks and reports.\n\n" +
+                        "If you switch on usage counts: daily totals that are not linked to you.\n\n" +
+                        "Your location is not uploaded. The server and map providers see your IP address.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { collected = false }) { Text("Close") } },
+        )
+    }
+
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false; password = "" },
             title = { Text("Delete account?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("This removes your account and consent records. It can't be undone. Copies in the provider's backups may remain until they expire.")
+                    Text("This removes your account, consent records, name, messages and blocks. It can't be undone. Reports about misuse are kept up to 90 days without your account link, and provider backups may remain until they expire.")
                     Field(password, "Your password", password = true) { password = it }
                 }
             },

@@ -1,7 +1,11 @@
-Version 2026-12-28. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
+Version 2026-12-28.2. Draft, not reviewed by a lawyer. "[LAWYER]" marks points to verify.
 
-- Account and consent record: until you delete the account.
-- Deletion: removes the account and consent record from the live database. Copies in provider backups and logs can remain for the provider's retention period. [LAWYER] Confirm any legal retention duty.
+- Account, public name, consent records and blocks: until you delete the account.
+- Messages: until either person deletes their account, or about 180 days, removed when the sender next sends a message.
+- Reports, including the copied message: removed after 90 days when a moderator next opens the report list. A report stays after account deletion without the deleted account's link; the copied text remains until then.
+- Administrator action log and deletion record (a short code, no email): kept for security and proof of completion. [LAWYER] Set a time limit.
+- Usage counts: anonymous daily totals, kept.
+- Deletion: removes the account, consent records, name, messages and blocks from the live database. Copies in provider backups and logs can remain for the provider's retention period. [LAWYER] Confirm any legal retention duty.
 - Session tokens: on your phone, encrypted, until sign-out or expiry.
 - Location: not stored.
 - Routes, stops and map tiles: cached on your phone until replaced, cleared or the app is removed.
