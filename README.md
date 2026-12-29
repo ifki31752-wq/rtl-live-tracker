@@ -1,11 +1,12 @@
-# RTL Live Tracker Maldives
+# Dhoni Maldives (Android)
 
 Independent Android app for RTL buses in Malé and Hulhumalé. Not made or endorsed by MTCC or RTL.
 Kotlin, Jetpack Compose, Material 3, OpenStreetMap (MapLibre, OpenFreeMap dark style, 3D buildings), Retrofit, Room, MVVM.
 
 **Status:** builds on GitHub Actions; core logic is unit tested.
 
-**Features:** live bus map (3D or 2D), follow a bus, share a position, trip planner with one change,
+**Features:** island guide from OpenStreetMap data with visit passport, island weather and waves,
+live bus map (3D or 2D), follow a bus, share a position, trip planner with one change,
 favourite routes and stops, approaching-bus alert and notification (only while the app is open), walking directions,
 aircraft layer, optional accounts, text messaging with block and report, opt-in anonymous usage counts.
 
